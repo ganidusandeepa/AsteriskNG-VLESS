@@ -7,12 +7,11 @@ use std::env;
 use std::ffi::CString;
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
-use std::net::{IpAddr, SocketAddr, TcpStream, ToSocketAddrs};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpStream, ToSocketAddrs, UdpSocket};
 use std::os::unix::io::AsRawFd;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
-use std::thread;
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
+use std::sync::{Arc, OnceLock, RwLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const BROWSER_UA: &str = "Mozilla/5.0 (Linux; Android 14; SM-G981B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36";
@@ -30,11 +29,43 @@ const MAX_TEXT_BODY_BYTES: usize = 512 * 1024;
 const ANDROID_FWMARK_PROTECTED_FROM_VPN: libc::c_int = 0x0002_0000;
 const MAX_CONNECT_CANDIDATES: usize = 3;
 const MAX_ADDRS_PER_CANDIDATE: usize = 2;
+const HUTCH_SCREEN_OFF_INTERVAL_SEC: u64 = 300;
+const DNS_TYPE_A: u16 = 1;
+const DNS_TYPE_AAAA: u16 = 28;
 
 static STOP_FLAG: AtomicBool = AtomicBool::new(false);
+static WAKE_WRITE_FD: AtomicI32 = AtomicI32::new(-1);
+static CELL_DNS_SERVERS: OnceLock<RwLock<Vec<IpAddr>>> = OnceLock::new();
+static DOH_TLS_CONFIG: OnceLock<Arc<ClientConfig>> = OnceLock::new();
+
+fn set_runtime_dns_servers(servers: &[IpAddr]) {
+    let lock = CELL_DNS_SERVERS.get_or_init(|| RwLock::new(Vec::new()));
+    if let Ok(mut guard) = lock.write() {
+        guard.clear();
+        guard.extend(servers.iter().copied());
+    }
+}
+
+fn get_runtime_dns_servers() -> Vec<IpAddr> {
+    CELL_DNS_SERVERS
+        .get()
+        .and_then(|lock| lock.read().ok().map(|g| g.clone()))
+        .unwrap_or_default()
+}
+
+fn set_runtime_tls_config(tls: &Arc<ClientConfig>) {
+    let _ = DOH_TLS_CONFIG.set(Arc::clone(tls));
+}
 
 extern "C" fn handle_signal(_sig: libc::c_int) {
     STOP_FLAG.store(true, Ordering::SeqCst);
+    let fd = WAKE_WRITE_FD.load(Ordering::Relaxed);
+    if fd >= 0 {
+        let byte: u8 = 1;
+        unsafe {
+            let _ = libc::write(fd, &byte as *const u8 as *const libc::c_void, 1);
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -56,6 +87,7 @@ struct Config {
     screen_off_backoff: bool,
     screen_interactive: bool,
     pulse_nonce: u64,
+    dns_servers: Vec<IpAddr>,
 }
 
 impl Default for Config {
@@ -70,6 +102,7 @@ impl Default for Config {
             screen_off_backoff: true,
             screen_interactive: true,
             pulse_nonce: 0,
+            dns_servers: Vec::new(),
         }
     }
 }
@@ -252,6 +285,14 @@ fn parse_config_str(content: &str) -> Config {
                 if let Ok(n) = val.parse::<u64>() {
                     cfg.pulse_nonce = n;
                 }
+            }
+            "dns_servers" => {
+                cfg.dns_servers = val
+                    .split(',')
+                    .filter_map(|part| part.trim().parse::<IpAddr>().ok())
+                    .filter(|ip| !is_sinkhole_ip(ip))
+                    .take(4)
+                    .collect();
             }
             _ => {}
         }
@@ -516,26 +557,401 @@ fn collect_active_global_ifaces() -> (Vec<String>, Vec<String>) {
     (ipv4_ifaces, ipv6_ifaces)
 }
 
-fn resolve_target_addrs(host: &str, port: u16) -> io::Result<Vec<SocketAddr>> {
-    if let Ok(ip) = host.parse::<IpAddr>() {
-        return Ok(vec![SocketAddr::new(ip, port)]);
+fn is_sinkhole_ip(ip: &IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => v4.is_unspecified() || v4.is_loopback(),
+        IpAddr::V6(v6) => {
+            if v6.is_unspecified() || v6.is_loopback() {
+                return true;
+            }
+            if let Some(mapped) = v6.to_ipv4_mapped() {
+                return mapped.is_unspecified() || mapped.is_loopback();
+            }
+            false
+        }
     }
-    let addrs = (host, port)
-        .to_socket_addrs()
-        .map_err(|e| io::Error::new(e.kind(), format!("DNS error ({}): {}", host, e)))?;
+}
+
+fn filter_non_sinkhole_addrs(addrs: Vec<SocketAddr>) -> Vec<SocketAddr> {
     let mut unique = Vec::new();
     for addr in addrs {
-        if !unique.contains(&addr) {
+        if !is_sinkhole_ip(&addr.ip()) && !unique.contains(&addr) {
             unique.push(addr);
         }
     }
-    if unique.is_empty() {
-        return Err(io::Error::new(
-            io::ErrorKind::NotFound,
-            format!("DNS empty ({})", host),
-        ));
+    unique
+}
+
+fn encode_dns_query(host: &str, qtype: u16, tx_id: u16) -> Option<Vec<u8>> {
+    let trimmed = host.trim().trim_end_matches('.');
+    if trimmed.is_empty() || trimmed.len() > 253 {
+        return None;
     }
-    Ok(unique)
+    let mut pkt = Vec::with_capacity(trimmed.len() + 18);
+    pkt.extend_from_slice(&tx_id.to_be_bytes());
+    pkt.extend_from_slice(&0x0100u16.to_be_bytes()); // RD=1 standard query
+    pkt.extend_from_slice(&1u16.to_be_bytes()); // QDCOUNT=1
+    pkt.extend_from_slice(&0u16.to_be_bytes()); // ANCOUNT
+    pkt.extend_from_slice(&0u16.to_be_bytes()); // NSCOUNT
+    pkt.extend_from_slice(&0u16.to_be_bytes()); // ARCOUNT
+    for label in trimmed.split('.') {
+        let len = label.len();
+        if len == 0 || len > 63 || !label.is_ascii() {
+            return None;
+        }
+        pkt.push(len as u8);
+        pkt.extend_from_slice(label.as_bytes());
+    }
+    pkt.push(0); // root label terminator
+    pkt.extend_from_slice(&qtype.to_be_bytes());
+    pkt.extend_from_slice(&1u16.to_be_bytes()); // QCLASS=IN
+    Some(pkt)
+}
+
+fn skip_dns_name(buf: &[u8], mut offset: usize) -> Option<usize> {
+    let mut steps = 0usize;
+    while offset < buf.len() && steps < 128 {
+        steps += 1;
+        let len = buf[offset];
+        if len == 0 {
+            return Some(offset + 1);
+        }
+        if (len & 0xC0) == 0xC0 {
+            // Compression pointer consumes 2 bytes in place and terminates name.
+            return if offset + 1 < buf.len() {
+                Some(offset + 2)
+            } else {
+                None
+            };
+        }
+        let step = (len as usize) + 1;
+        offset = offset.checked_add(step)?;
+    }
+    None
+}
+
+fn parse_dns_response(buf: &[u8], expected_tx_id: u16, port: u16) -> Vec<SocketAddr> {
+    if buf.len() < 12 {
+        return Vec::new();
+    }
+    let tx_id = u16::from_be_bytes([buf[0], buf[1]]);
+    let flags = u16::from_be_bytes([buf[2], buf[3]]);
+    if tx_id != expected_tx_id || (flags & 0x8000) == 0 || (flags & 0x000F) != 0 {
+        return Vec::new();
+    }
+    let qdcount = u16::from_be_bytes([buf[4], buf[5]]) as usize;
+    let ancount = u16::from_be_bytes([buf[6], buf[7]]) as usize;
+    let mut offset = 12usize;
+
+    for _ in 0..qdcount.min(8) {
+        let Some(next) = skip_dns_name(buf, offset) else {
+            return Vec::new();
+        };
+        offset = match next.checked_add(4) {
+            Some(v) if v <= buf.len() => v,
+            _ => return Vec::new(),
+        };
+    }
+
+    let mut out = Vec::new();
+    for _ in 0..ancount.min(32) {
+        let Some(next) = skip_dns_name(buf, offset) else {
+            break;
+        };
+        offset = next;
+        if offset + 10 > buf.len() {
+            break;
+        }
+        let rtype = u16::from_be_bytes([buf[offset], buf[offset + 1]]);
+        let rclass = u16::from_be_bytes([buf[offset + 2], buf[offset + 3]]);
+        let rdlen = u16::from_be_bytes([buf[offset + 8], buf[offset + 9]]) as usize;
+        offset += 10;
+        if offset + rdlen > buf.len() {
+            break;
+        }
+        if rclass == 1 {
+            if rtype == DNS_TYPE_A && rdlen == 4 {
+                let ip = IpAddr::V4(Ipv4Addr::new(
+                    buf[offset],
+                    buf[offset + 1],
+                    buf[offset + 2],
+                    buf[offset + 3],
+                ));
+                if !is_sinkhole_ip(&ip) {
+                    let sa = SocketAddr::new(ip, port);
+                    if !out.contains(&sa) {
+                        out.push(sa);
+                    }
+                }
+            } else if rtype == DNS_TYPE_AAAA && rdlen == 16 {
+                let mut octets = [0u8; 16];
+                octets.copy_from_slice(&buf[offset..offset + 16]);
+                let ip = IpAddr::V6(std::net::Ipv6Addr::from(octets));
+                if !is_sinkhole_ip(&ip) {
+                    let sa = SocketAddr::new(ip, port);
+                    if !out.contains(&sa) {
+                        out.push(sa);
+                    }
+                }
+            }
+        }
+        offset += rdlen;
+    }
+    out
+}
+
+fn send_udp_dns_query(
+    server: IpAddr,
+    query: &[u8],
+    tx_id: u16,
+    port: u16,
+    bind_iface: Option<&str>,
+    protect_from_vpn: bool,
+    timeout: Duration,
+) -> Vec<SocketAddr> {
+    let domain = match server {
+        IpAddr::V4(_) => libc::AF_INET,
+        IpAddr::V6(_) => libc::AF_INET6,
+    };
+    let fd = unsafe { libc::socket(domain, libc::SOCK_DGRAM, 0) };
+    if fd < 0 {
+        return Vec::new();
+    }
+    if let Some(iface) = bind_iface {
+        if !iface.is_empty() {
+            if let Ok(c_iface) = CString::new(iface) {
+                unsafe {
+                    libc::setsockopt(
+                        fd,
+                        libc::SOL_SOCKET,
+                        libc::SO_BINDTODEVICE,
+                        c_iface.as_ptr() as *const libc::c_void,
+                        (iface.len() + 1) as libc::socklen_t,
+                    );
+                }
+            }
+        }
+    }
+    if protect_from_vpn {
+        let mark = ANDROID_FWMARK_PROTECTED_FROM_VPN;
+        unsafe {
+            libc::setsockopt(
+                fd,
+                libc::SOL_SOCKET,
+                libc::SO_MARK,
+                &mark as *const _ as *const libc::c_void,
+                std::mem::size_of::<libc::c_int>() as libc::socklen_t,
+            );
+        }
+    }
+    let sock = unsafe {
+        use std::os::unix::io::FromRawFd;
+        UdpSocket::from_raw_fd(fd)
+    };
+    let _ = sock.set_read_timeout(Some(timeout));
+    let _ = sock.set_write_timeout(Some(timeout));
+    if sock.connect(SocketAddr::new(server, 53)).is_err() {
+        return Vec::new();
+    }
+    if sock.send(query).is_err() {
+        return Vec::new();
+    }
+    let mut buf = [0u8; 1500];
+    match sock.recv(&mut buf) {
+        Ok(n) if n >= 12 => parse_dns_response(&buf[..n], tx_id, port),
+        _ => Vec::new(),
+    }
+}
+
+fn resolve_via_direct_udp_dns(
+    host: &str,
+    port: u16,
+    dns_servers: &[IpAddr],
+    candidates: &[CellCandidate],
+) -> Vec<SocketAddr> {
+    let mut servers = Vec::with_capacity(6);
+    for &s in dns_servers {
+        if !is_sinkhole_ip(&s) && !servers.contains(&s) {
+            servers.push(s);
+        }
+    }
+    for fallback in [
+        IpAddr::V4(Ipv4Addr::new(1, 1, 1, 1)),
+        IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8)),
+        IpAddr::V4(Ipv4Addr::new(9, 9, 9, 9)),
+    ] {
+        if !servers.contains(&fallback) {
+            servers.push(fallback);
+        }
+    }
+    servers.truncate(5);
+
+    let seed = (epoch_nanos() & 0xFFFF) as u16;
+    let timeout = Duration::from_millis(1800);
+    for (q_idx, qtype) in [DNS_TYPE_A, DNS_TYPE_AAAA].into_iter().enumerate() {
+        let tx_id = seed.wrapping_add((q_idx as u16) * 17 + 1);
+        let Some(query) = encode_dns_query(host, qtype, tx_id) else {
+            return Vec::new();
+        };
+        for server in &servers {
+            for cand in candidates.iter().take(2) {
+                let res = send_udp_dns_query(
+                    *server,
+                    &query,
+                    tx_id,
+                    port,
+                    Some(&cand.name),
+                    true,
+                    timeout,
+                );
+                if !res.is_empty() {
+                    return res;
+                }
+            }
+            let res = send_udp_dns_query(*server, &query, tx_id, port, None, false, timeout);
+            if !res.is_empty() {
+                return res;
+            }
+        }
+    }
+    Vec::new()
+}
+
+fn parse_doh_json_ips(json: &str, port: u16) -> Vec<SocketAddr> {
+    let mut out = Vec::new();
+    let needle = "\"data\"";
+    let mut rest = json;
+    while let Some(pos) = rest.find(needle) {
+        let after_key = &rest[pos + needle.len()..];
+        let Some(colon) = after_key.find(':') else {
+            break;
+        };
+        let after_colon = after_key[colon + 1..].trim_start();
+        let Some(stripped) = after_colon.strip_prefix('"') else {
+            rest = &after_key[colon + 1..];
+            continue;
+        };
+        let Some(end_q) = stripped.find('"') else {
+            break;
+        };
+        let val = &stripped[..end_q];
+        if let Ok(ip) = val.parse::<IpAddr>() {
+            if !is_sinkhole_ip(&ip) {
+                let sa = SocketAddr::new(ip, port);
+                if !out.contains(&sa) {
+                    out.push(sa);
+                }
+            }
+        }
+        rest = &stripped[end_q + 1..];
+    }
+    out
+}
+
+fn resolve_via_doh(
+    host: &str,
+    port: u16,
+    candidates: &[CellCandidate],
+    tls_config: &Arc<ClientConfig>,
+) -> Vec<SocketAddr> {
+    if !host
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-')
+    {
+        return Vec::new();
+    }
+    let providers = [
+        (
+            IpAddr::V4(Ipv4Addr::new(1, 1, 1, 1)),
+            "cloudflare-dns.com",
+            format!("/dns-query?name={}&type=A", host),
+        ),
+        (
+            IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8)),
+            "dns.google",
+            format!("/resolve?name={}&type=A", host),
+        ),
+    ];
+    let timeout = Duration::from_secs(3);
+    for (ip, sni, path) in providers {
+        let addr = SocketAddr::new(ip, 443);
+        let tcp_opt = candidates
+            .iter()
+            .take(2)
+            .find_map(|c| connect_single_tcp(addr, Some(&c.name), true, timeout).ok())
+            .or_else(|| connect_single_tcp(addr, None, false, timeout).ok());
+        let Some(tcp) = tcp_opt else {
+            continue;
+        };
+        let Ok(server_name) = rustls::pki_types::ServerName::try_from(sni.to_string()) else {
+            continue;
+        };
+        let Ok(conn) = ClientConnection::new(Arc::clone(tls_config), server_name) else {
+            continue;
+        };
+        let req = format!(
+            "GET {} HTTP/1.1\r\nHost: {}\r\nAccept: application/dns-json\r\nConnection: close\r\n\r\n",
+            path, sni
+        );
+        let mut stream = StreamOwned::new(conn, tcp);
+        if let Ok(res) = perform_http_exchange(&mut stream, req.as_bytes(), 16 * 1024, Instant::now())
+        {
+            if (200..=299).contains(&res.status_code) {
+                let body = String::from_utf8_lossy(&res.body);
+                let addrs = parse_doh_json_ips(&body, port);
+                if !addrs.is_empty() {
+                    return addrs;
+                }
+            }
+        }
+    }
+    Vec::new()
+}
+
+fn resolve_target_addrs(
+    host: &str,
+    port: u16,
+    candidates: &[CellCandidate],
+) -> io::Result<Vec<SocketAddr>> {
+    if let Ok(ip) = host.parse::<IpAddr>() {
+        if is_sinkhole_ip(&ip) {
+            return Err(io::Error::new(
+                io::ErrorKind::AddrNotAvailable,
+                format!("sinkhole IP ({})", host),
+            ));
+        }
+        return Ok(vec![SocketAddr::new(ip, port)]);
+    }
+
+    let system_err = match (host, port).to_socket_addrs() {
+        Ok(addrs) => {
+            let clean = filter_non_sinkhole_addrs(addrs.collect());
+            if !clean.is_empty() {
+                return Ok(clean);
+            }
+            String::from("sinkholed by /etc/hosts")
+        }
+        Err(e) => e.to_string(),
+    };
+
+    // Bypass Re-Malwack / AdAway / bindhosts (/system/etc/hosts -> 0.0.0.0 / 127.0.0.1 / ::)
+    // using direct carrier/public UDP DNS bound to cellular, then literal-IP DoH fallback.
+    let dns_servers = get_runtime_dns_servers();
+    let direct = resolve_via_direct_udp_dns(host, port, &dns_servers, candidates);
+    if !direct.is_empty() {
+        return Ok(direct);
+    }
+    if let Some(tls) = DOH_TLS_CONFIG.get() {
+        let doh = resolve_via_doh(host, port, candidates, tls);
+        if !doh.is_empty() {
+            return Ok(doh);
+        }
+    }
+
+    Err(io::Error::new(
+        io::ErrorKind::NotFound,
+        format!("DNS error ({}): {}", host, system_err),
+    ))
 }
 
 fn pick_addrs_for_family(addrs: &[SocketAddr], prefer_ipv4: bool) -> Vec<SocketAddr> {
@@ -736,7 +1152,7 @@ fn connect_tcp_with_fallback(
     candidates: &[CellCandidate],
     timeout: Duration,
 ) -> io::Result<(TcpStream, String)> {
-    let addrs = resolve_target_addrs(host, port)?;
+    let addrs = resolve_target_addrs(host, port, candidates)?;
     let per_try_timeout = timeout.min(Duration::from_secs(4));
     let mut last_err: Option<io::Error> = None;
 
@@ -1459,13 +1875,264 @@ fn format_bytes(b: u64) -> String {
     }
 }
 
+fn is_hutch_target(target: &str) -> bool {
+    let trimmed = target.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let host = parse_url(trimmed)
+        .map(|p| p.host)
+        .unwrap_or_else(|| {
+            trimmed
+                .split('/')
+                .next()
+                .unwrap_or("")
+                .split(':')
+                .next()
+                .unwrap_or("")
+                .to_string()
+        });
+    let lower = host.trim_end_matches('.').to_ascii_lowercase();
+    lower == "oneapp.hutch.lk" || lower.ends_with(".hutch.lk")
+}
+
 fn effective_interval_sec(cfg: &Config) -> u64 {
     let base = cfg.interval_sec.clamp(3, 600);
     if cfg.screen_interactive || !cfg.screen_off_backoff {
         base
+    } else if cfg.mode == 3 && is_hutch_target(&cfg.custom_target) {
+        base.max(HUTCH_SCREEN_OFF_INTERVAL_SEC).min(600)
     } else {
         (base * 3).max(60).min(600)
     }
+}
+
+struct SleepWatcher {
+    wake_read_fd: libc::c_int,
+    wake_write_fd: libc::c_int,
+    inotify_fd: libc::c_int,
+    config_file_name: String,
+}
+
+impl SleepWatcher {
+    fn new(config_path: &str) -> Self {
+        let mut wake_read_fd: libc::c_int = -1;
+        let mut wake_write_fd: libc::c_int = -1;
+        let mut fds = [0 as libc::c_int; 2];
+        unsafe {
+            if libc::pipe(fds.as_mut_ptr()) == 0 {
+                wake_read_fd = fds[0];
+                wake_write_fd = fds[1];
+                for &fd in &[wake_read_fd, wake_write_fd] {
+                    let fl = libc::fcntl(fd, libc::F_GETFL, 0);
+                    if fl >= 0 {
+                        libc::fcntl(fd, libc::F_SETFL, fl | libc::O_NONBLOCK);
+                    }
+                    let cl = libc::fcntl(fd, libc::F_GETFD, 0);
+                    if cl >= 0 {
+                        libc::fcntl(fd, libc::F_SETFD, cl | libc::FD_CLOEXEC);
+                    }
+                }
+                WAKE_WRITE_FD.store(wake_write_fd, Ordering::Relaxed);
+            }
+        }
+
+        let path = Path::new(config_path);
+        let config_file_name = path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("config.kv")
+            .to_string();
+        let watch_dir = path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+
+        let mut inotify_fd: libc::c_int = -1;
+        if let Some(dir_str) = watch_dir.to_str() {
+            if let Ok(c_dir) = CString::new(dir_str) {
+                unsafe {
+                    let fd = libc::inotify_init1(libc::IN_NONBLOCK | libc::IN_CLOEXEC);
+                    if fd >= 0 {
+                        let mask = libc::IN_CLOSE_WRITE | libc::IN_MOVED_TO | libc::IN_CREATE;
+                        let wd = libc::inotify_add_watch(fd, c_dir.as_ptr(), mask);
+                        if wd >= 0 {
+                            inotify_fd = fd;
+                        } else {
+                            libc::close(fd);
+                        }
+                    }
+                }
+            }
+        }
+
+        Self {
+            wake_read_fd,
+            wake_write_fd,
+            inotify_fd,
+            config_file_name,
+        }
+    }
+
+    fn drain_wake_pipe(&self) {
+        if self.wake_read_fd < 0 {
+            return;
+        }
+        let mut buf = [0u8; 64];
+        loop {
+            let n = unsafe {
+                libc::read(
+                    self.wake_read_fd,
+                    buf.as_mut_ptr() as *mut libc::c_void,
+                    buf.len(),
+                )
+            };
+            if n <= 0 {
+                break;
+            }
+        }
+    }
+
+    /// Drains pending inotify events and returns true if any event targeted config_file_name.
+    fn drain_inotify_matching_config(&self) -> bool {
+        if self.inotify_fd < 0 {
+            return false;
+        }
+        let mut matched = false;
+        let mut buf = [0u8; 4096];
+        let header_size = std::mem::size_of::<libc::inotify_event>();
+        loop {
+            let n = unsafe {
+                libc::read(
+                    self.inotify_fd,
+                    buf.as_mut_ptr() as *mut libc::c_void,
+                    buf.len(),
+                )
+            };
+            if n <= 0 {
+                break;
+            }
+            let total = n as usize;
+            let mut offset = 0usize;
+            while offset + header_size <= total {
+                let ev = unsafe {
+                    std::ptr::read_unaligned(buf.as_ptr().add(offset) as *const libc::inotify_event)
+                };
+                let name_len = ev.len as usize;
+                let name_start = offset + header_size;
+                let name_end = (name_start + name_len).min(total);
+                if name_len == 0 {
+                    matched = true;
+                } else {
+                    let raw = &buf[name_start..name_end];
+                    let end = raw.iter().position(|&b| b == 0).unwrap_or(raw.len());
+                    if let Ok(name) = std::str::from_utf8(&raw[..end]) {
+                        if name == self.config_file_name {
+                            matched = true;
+                        }
+                    }
+                }
+                offset += header_size + name_len;
+            }
+        }
+        matched
+    }
+
+    fn sleep_until_change(&self, config_path: &str, baseline: &Config, seconds: u64) {
+        let deadline = Instant::now() + Duration::from_secs(seconds);
+        while !STOP_FLAG.load(Ordering::SeqCst) {
+            let now = Instant::now();
+            if now >= deadline {
+                break;
+            }
+            let remaining_ms = deadline.duration_since(now).as_millis();
+            // Zero periodic wakeups when inotify is active; fallback to 5s slices only if unavailable.
+            let wait_ms = if self.inotify_fd >= 0 {
+                remaining_ms.min(i32::MAX as u128) as libc::c_int
+            } else {
+                remaining_ms.min(5_000) as libc::c_int
+            };
+
+            let mut pfds = [
+                libc::pollfd {
+                    fd: self.wake_read_fd,
+                    events: libc::POLLIN,
+                    revents: 0,
+                },
+                libc::pollfd {
+                    fd: self.inotify_fd,
+                    events: libc::POLLIN,
+                    revents: 0,
+                },
+            ];
+            let nfds = if self.inotify_fd >= 0 { 2 } else { 1 };
+            let prc = unsafe { libc::poll(pfds.as_mut_ptr(), nfds, wait_ms) };
+            if STOP_FLAG.load(Ordering::SeqCst) {
+                break;
+            }
+            if prc > 0 {
+                if (pfds[0].revents & libc::POLLIN) != 0 {
+                    self.drain_wake_pipe();
+                    if STOP_FLAG.load(Ordering::SeqCst) {
+                        break;
+                    }
+                }
+                let config_touched = if self.inotify_fd >= 0 && (pfds[1].revents & libc::POLLIN) != 0
+                {
+                    self.drain_inotify_matching_config()
+                } else {
+                    false
+                };
+                if config_touched && config_requires_wakeup(config_path, baseline) {
+                    break;
+                }
+            } else if self.inotify_fd < 0 && config_requires_wakeup(config_path, baseline) {
+                break;
+            }
+        }
+    }
+}
+
+impl Drop for SleepWatcher {
+    fn drop(&mut self) {
+        if self.wake_write_fd >= 0 {
+            let _ = WAKE_WRITE_FD.compare_exchange(
+                self.wake_write_fd,
+                -1,
+                Ordering::Relaxed,
+                Ordering::Relaxed,
+            );
+            unsafe {
+                libc::close(self.wake_write_fd);
+            }
+        }
+        if self.wake_read_fd >= 0 {
+            unsafe {
+                libc::close(self.wake_read_fd);
+            }
+        }
+        if self.inotify_fd >= 0 {
+            unsafe {
+                libc::close(self.inotify_fd);
+            }
+        }
+    }
+}
+
+fn config_requires_wakeup(config_path: &str, baseline: &Config) -> bool {
+    let Some(c) = load_config(config_path) else {
+        return false;
+    };
+    !c.enabled
+        || c.pulse_nonce != baseline.pulse_nonce
+        || c.mode != baseline.mode
+        || c.custom_target != baseline.custom_target
+        || c.pulse_bytes != baseline.pulse_bytes
+        || c.interval_sec != baseline.interval_sec
+        || c.cellular_only != baseline.cellular_only
+        || c.screen_off_backoff != baseline.screen_off_backoff
+        || c.screen_interactive != baseline.screen_interactive
+        || c.dns_servers != baseline.dns_servers
 }
 
 fn main() {
@@ -1498,15 +2165,18 @@ fn main() {
         }
     }
 
+    let watcher = SleepWatcher::new(&config_path);
     unsafe {
         libc::signal(libc::SIGTERM, handle_signal as *const () as usize);
         libc::signal(libc::SIGINT, handle_signal as *const () as usize);
     }
 
     let tls_config = build_tls_config();
+    set_runtime_tls_config(&tls_config);
 
     if pulse_once {
         let cfg = load_config(&config_path).unwrap_or_default();
+        set_runtime_dns_servers(&cfg.dns_servers);
         let (cell_candidates, _) = detect_cellular_candidates();
         let eps = resolve_endpoints(&cfg, &tls_config, &cell_candidates);
         if let Some(ep) = eps.first() {
@@ -1540,6 +2210,7 @@ fn main() {
 
     let mut status = StatusSnapshot::new();
     let mut cfg = load_config(&config_path).unwrap_or_default();
+    set_runtime_dns_servers(&cfg.dns_servers);
     let mut last_nonce = cfg.pulse_nonce;
     let mut endpoints: Vec<Endpoint> = Vec::new();
     let mut cursor = 0usize;
@@ -1553,8 +2224,10 @@ fn main() {
             let needs_reset = next_cfg.mode != cfg.mode
                 || next_cfg.custom_target != cfg.custom_target
                 || next_cfg.pulse_bytes != cfg.pulse_bytes
-                || next_cfg.pulse_nonce != last_nonce;
+                || next_cfg.pulse_nonce != last_nonce
+                || next_cfg.dns_servers != cfg.dns_servers;
             last_nonce = next_cfg.pulse_nonce;
+            set_runtime_dns_servers(&next_cfg.dns_servers);
             cfg = next_cfg;
             if needs_reset {
                 endpoints.clear();
@@ -1579,7 +2252,8 @@ fn main() {
             status.iface = String::new();
             status.method = String::from("Rust Standby");
             write_atomic(&status_path, &status.to_json());
-            sleep_interruptible(&config_path, last_nonce, 15);
+            let standby_sec = if cfg.screen_interactive { 30 } else { 60 };
+            watcher.sleep_until_change(&config_path, &cfg, standby_sec);
             continue;
         }
         let primary_iface = cell_candidates
@@ -1612,7 +2286,7 @@ fn main() {
             status.error = String::from("No live Speedtest/Fast.com servers found");
             status.method = String::from("Rust No Endpoints");
             write_atomic(&status_path, &status.to_json());
-            sleep_interruptible(&config_path, last_nonce, 8);
+            watcher.sleep_until_change(&config_path, &cfg, 12);
             continue;
         };
 
@@ -1644,7 +2318,7 @@ fn main() {
                     format_speed(mbps)
                 ));
                 write_atomic(&status_path, &status.to_json());
-                sleep_interruptible(&config_path, last_nonce, effective_interval_sec(&cfg));
+                watcher.sleep_until_change(&config_path, &cfg, effective_interval_sec(&cfg));
             }
             Err(err) => {
                 status.active_host = ep.display_host.clone();
@@ -1664,7 +2338,12 @@ fn main() {
                     last_resolve = None;
                 }
                 write_atomic(&status_path, &status.to_json());
-                sleep_interruptible(&config_path, last_nonce, 3);
+                let retry_sec = if !cfg.screen_interactive && cfg.screen_off_backoff {
+                    15
+                } else {
+                    4
+                };
+                watcher.sleep_until_change(&config_path, &cfg, retry_sec);
             }
         }
     }
@@ -1674,18 +2353,6 @@ fn main() {
     status.method = String::from("Rust Stopped");
     write_atomic(&status_path, &status.to_json());
     let _ = fs::remove_file(&pid_path);
-}
-
-fn sleep_interruptible(config_path: &str, known_nonce: u64, seconds: u64) {
-    let deadline = Instant::now() + Duration::from_secs(seconds);
-    while !STOP_FLAG.load(Ordering::SeqCst) && Instant::now() < deadline {
-        thread::sleep(Duration::from_millis(500));
-        if let Some(c) = load_config(config_path) {
-            if !c.enabled || c.pulse_nonce != known_nonce {
-                break;
-            }
-        }
-    }
 }
 
 #[cfg(test)]
@@ -1706,6 +2373,39 @@ mod tests {
         assert!(cfg.screen_off_backoff);
         assert!(!cfg.screen_interactive);
         assert_eq!(cfg.pulse_nonce, 42);
+        assert_eq!(effective_interval_sec(&cfg), 60);
+    }
+
+    #[test]
+    fn hutch_target_uses_5min_screen_off_backoff() {
+        assert!(is_hutch_target("https://oneapp.hutch.lk/"));
+        assert!(is_hutch_target("oneapp.hutch.lk"));
+        assert!(!is_hutch_target("fast.com"));
+
+        let mut cfg = Config {
+            enabled: true,
+            mode: 3,
+            custom_target: "https://oneapp.hutch.lk/".into(),
+            interval_sec: 5,
+            screen_off_backoff: true,
+            screen_interactive: false,
+            ..Config::default()
+        };
+        assert_eq!(effective_interval_sec(&cfg), 300);
+
+        cfg.screen_interactive = true;
+        assert_eq!(effective_interval_sec(&cfg), 5);
+
+        cfg.screen_interactive = false;
+        cfg.screen_off_backoff = false;
+        assert_eq!(effective_interval_sec(&cfg), 5);
+
+        cfg.screen_off_backoff = true;
+        cfg.interval_sec = 420;
+        assert_eq!(effective_interval_sec(&cfg), 420);
+
+        cfg.mode = 0;
+        cfg.interval_sec = 5;
         assert_eq!(effective_interval_sec(&cfg), 60);
     }
 
@@ -1793,5 +2493,83 @@ v4-rmnet_data1\t00000000\t00000000\t0001\t0\t0\t0\t00000000\t0\t0\t0\n";
         assert_eq!(list[0].name, "v4-rmnet_data2");
         assert_eq!(list[1].name, "rmnet_data1");
         assert_eq!(list[2].name, "rmnet_data0");
+    }
+
+    #[test]
+    fn filters_sinkhole_and_loopback_ips() {
+        assert!(is_sinkhole_ip(&"0.0.0.0".parse().unwrap()));
+        assert!(is_sinkhole_ip(&"127.0.0.1".parse().unwrap()));
+        assert!(is_sinkhole_ip(&"::".parse().unwrap()));
+        assert!(is_sinkhole_ip(&"::1".parse().unwrap()));
+        assert!(is_sinkhole_ip(&"::ffff:0.0.0.0".parse().unwrap()));
+        assert!(is_sinkhole_ip(&"::ffff:127.0.0.1".parse().unwrap()));
+        assert!(!is_sinkhole_ip(&"45.121.90.9".parse().unwrap()));
+        assert!(!is_sinkhole_ip(&"2405:6b00::1".parse().unwrap()));
+
+        let filtered = filter_non_sinkhole_addrs(vec![
+            "0.0.0.0:443".parse().unwrap(),
+            "127.0.0.1:443".parse().unwrap(),
+            "45.121.90.9:443".parse().unwrap(),
+            "45.121.90.9:443".parse().unwrap(),
+        ]);
+        assert_eq!(filtered, vec!["45.121.90.9:443".parse().unwrap()]);
+    }
+
+    #[test]
+    fn encodes_and_parses_dns_a_and_aaaa_with_compression() {
+        let q = encode_dns_query("oneapp.hutch.lk", DNS_TYPE_A, 0x1234).unwrap();
+        assert_eq!(&q[0..2], &[0x12, 0x34]);
+        assert_eq!(&q[2..4], &[0x01, 0x00]);
+        assert_eq!(&q[q.len() - 4..], &[0x00, 0x01, 0x00, 0x01]);
+
+        // Build DNS response mirroring the query + 2 answers (sinkhole 0.0.0.0 + real 45.121.90.9)
+        let mut resp = q.clone();
+        resp[2] = 0x81; // QR=1, RD=1
+        resp[3] = 0x80; // RA=1, RCODE=0
+        resp[6] = 0x00;
+        resp[7] = 0x02; // ANCOUNT=2
+        // Answer 1: pointer 0xC00C, type A, class IN, TTL=60, rdlen=4, 0.0.0.0 (sinkhole -> dropped)
+        resp.extend_from_slice(&[0xC0, 0x0C, 0x00, 0x01, 0x00, 0x01, 0, 0, 0, 60, 0, 4, 0, 0, 0, 0]);
+        // Answer 2: pointer 0xC00C, type A, class IN, TTL=60, rdlen=4, 45.121.90.9
+        resp.extend_from_slice(&[0xC0, 0x0C, 0x00, 0x01, 0x00, 0x01, 0, 0, 0, 60, 0, 4, 45, 121, 90, 9]);
+        assert_eq!(
+            parse_dns_response(&resp, 0x1234, 443),
+            vec!["45.121.90.9:443".parse().unwrap()]
+        );
+        assert!(parse_dns_response(&resp, 0x9999, 443).is_empty());
+
+        // AAAA response
+        let q6 = encode_dns_query("fast.com", DNS_TYPE_AAAA, 0xABCD).unwrap();
+        let mut r6 = q6.clone();
+        r6[2] = 0x81;
+        r6[3] = 0x80;
+        r6[7] = 0x01;
+        r6.extend_from_slice(&[0xC0, 0x0C, 0x00, 28, 0x00, 0x01, 0, 0, 0, 60, 0, 16]);
+        r6.extend_from_slice(&[0x24, 0x05, 0x6b, 0x00, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]);
+        assert_eq!(
+            parse_dns_response(&r6, 0xABCD, 443),
+            vec!["[2405:6b00::1]:443".parse().unwrap()]
+        );
+    }
+
+    #[test]
+    fn parses_doh_json_and_filters_sinkholes() {
+        let json = r#"{"Status":0,"Answer":[{"name":"speedtest.net.","type":5,"data":"www.speedtest.net."},{"name":"www.speedtest.net.","type":1,"data":"0.0.0.0"},{"name":"www.speedtest.net.","type":1,"data":"151.101.66.219"}]}"#;
+        assert_eq!(
+            parse_doh_json_ips(json, 443),
+            vec!["151.101.66.219:443".parse().unwrap()]
+        );
+    }
+
+    #[test]
+    fn parses_dns_servers_from_config_filtering_invalid_and_loopback() {
+        let cfg = parse_config_str("enabled=1\ndns_servers=10.10.10.1,127.0.0.1,bad,2405:6b00::53,0.0.0.0\n");
+        assert_eq!(
+            cfg.dns_servers,
+            vec![
+                "10.10.10.1".parse::<IpAddr>().unwrap(),
+                "2405:6b00::53".parse::<IpAddr>().unwrap(),
+            ]
+        );
     }
 }

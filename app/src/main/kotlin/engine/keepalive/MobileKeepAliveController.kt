@@ -53,6 +53,9 @@ internal class MobileKeepAliveController(
     @Volatile
     private var screenReceiverRegistered = false
 
+    @Volatile
+    private var uiActive = true
+
     private var rustPollJob: Job? = null
     private var reconcileJob: Job? = null
 
@@ -300,13 +303,24 @@ internal class MobileKeepAliveController(
         }
     }
 
+    fun setUiActive(active: Boolean) {
+        uiActive = active
+        if (!active) {
+            rustPollJob?.cancel()
+            rustPollJob = null
+        } else if (usingRustMode) {
+            startRustPolling()
+        }
+    }
+
     private fun startRustPolling() {
+        if (!uiActive) return
         rustDaemon.readStatusSnapshot()?.let { snap ->
             publishSnapshot(snap)
         }
         if (rustPollJob?.isActive == true) return
         rustPollJob = appScope.launch {
-            while (isActive && usingRustMode) {
+            while (isActive && usingRustMode && uiActive) {
                 rustDaemon.readStatusSnapshot()?.let { snap ->
                     publishSnapshot(snap)
                 }

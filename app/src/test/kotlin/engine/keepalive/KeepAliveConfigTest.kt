@@ -152,6 +152,33 @@ class KeepAliveConfigTest {
         assertEquals(60, effectiveKeepAliveIntervalSeconds(baseSeconds = 15, isScreenInteractive = false, screenOffBackoff = true))
         assertEquals(180, effectiveKeepAliveIntervalSeconds(baseSeconds = 60, isScreenInteractive = false, screenOffBackoff = true))
         assertEquals(30, effectiveKeepAliveIntervalSeconds(baseSeconds = 30, isScreenInteractive = false, screenOffBackoff = false))
+        assertEquals(
+            300,
+            effectiveKeepAliveIntervalSeconds(
+                baseSeconds = 5,
+                isScreenInteractive = false,
+                screenOffBackoff = true,
+                customHost = "https://oneapp.hutch.lk/",
+            ),
+        )
+        assertEquals(
+            5,
+            effectiveKeepAliveIntervalSeconds(
+                baseSeconds = 5,
+                isScreenInteractive = true,
+                screenOffBackoff = true,
+                customHost = "https://oneapp.hutch.lk/",
+            ),
+        )
+        assertEquals(
+            420,
+            effectiveKeepAliveIntervalSeconds(
+                baseSeconds = 420,
+                isScreenInteractive = false,
+                screenOffBackoff = true,
+                customHost = "https://oneapp.hutch.lk/",
+            ),
+        )
     }
 
     @Test

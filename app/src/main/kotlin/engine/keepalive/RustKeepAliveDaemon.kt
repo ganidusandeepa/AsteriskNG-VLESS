@@ -4,8 +4,12 @@
 package engine.keepalive
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import com.topjohnwu.superuser.Shell
 import java.io.File
+import java.net.Inet4Address
+import java.net.InetAddress
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -53,7 +57,8 @@ internal class RustKeepAliveDaemon(
             if (!workDir.exists()) {
                 workDir.mkdirs()
             }
-            val content = formatKeepAliveConfigKv(config, screenInteractive, pulseNonce)
+            val dnsServers = readCellularDnsServers(appContext)
+            val content = formatKeepAliveConfigKv(config, screenInteractive, pulseNonce, dnsServers)
             val tmp = File(workDir, "config.kv.tmp")
             tmp.writeText(content)
             tmp.setReadable(true, false)
@@ -159,15 +164,48 @@ internal class RustKeepAliveDaemon(
     }
 }
 
+internal fun readCellularDnsServers(context: Context): List<String> {
+    return try {
+        val cm = context.getSystemService(ConnectivityManager::class.java) ?: return emptyList()
+        val found = LinkedHashSet<InetAddress>()
+        @Suppress("DEPRECATION")
+        cm.allNetworks.forEach { net ->
+            val caps = cm.getNetworkCapabilities(net) ?: return@forEach
+            if (caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) &&
+                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                !caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+            ) {
+                cm.getLinkProperties(net)?.dnsServers?.forEach { addr ->
+                    if (!addr.isAnyLocalAddress && !addr.isLoopbackAddress && !addr.isLinkLocalAddress) {
+                        found.add(addr)
+                    }
+                }
+            }
+        }
+        // Prefer IPv4 DNS first for compatibility with 464XLAT & carrier resolvers
+        val ordered = found.sortedBy { if (it is Inet4Address) 0 else 1 }
+        ordered.mapNotNull { it.hostAddress?.substringBefore('%') }.take(4)
+    } catch (_: Throwable) {
+        emptyList()
+    }
+}
+
 internal fun formatKeepAliveConfigKv(
     config: KeepAliveConfig,
     screenInteractive: Boolean,
     pulseNonce: Long,
+    dnsServers: List<String> = emptyList(),
 ): String {
     val sanitizedTarget = config.customHost
         .replace('\n', ' ')
         .replace('\r', ' ')
         .trim()
+    val sanitizedDns = dnsServers
+        .map { it.trim() }
+        .filter { it.isNotEmpty() && !it.contains(',') && !it.contains('\n') && !it.contains('\r') }
+        .distinct()
+        .take(4)
+        .joinToString(",")
     return buildString {
         appendLine("enabled=${if (config.enabled) 1 else 0}")
         appendLine("mode=${config.mode.id}")
@@ -178,6 +216,9 @@ internal fun formatKeepAliveConfigKv(
         appendLine("screen_off_backoff=${if (config.screenOffBackoff) 1 else 0}")
         appendLine("screen_interactive=${if (screenInteractive) 1 else 0}")
         appendLine("pulse_nonce=$pulseNonce")
+        if (sanitizedDns.isNotEmpty()) {
+            appendLine("dns_servers=$sanitizedDns")
+        }
     }
 }
 

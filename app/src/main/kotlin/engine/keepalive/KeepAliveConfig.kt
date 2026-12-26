@@ -160,6 +160,7 @@ data class KeepAliveQuickPreset(
 const val MinKeepAliveIntervalSeconds = 3
 const val MaxKeepAliveIntervalSeconds = 600
 const val DefaultKeepAliveIntervalSeconds = 15
+const val HutchScreenOffIntervalSeconds = 300
 
 val KeepAliveIntervalPresetsSeconds = listOf(5, 10, 15, 30, 60, 120)
 
@@ -167,7 +168,7 @@ val KeepAliveQuickPresets = listOf(
     KeepAliveQuickPreset(
         id = "hutch_lk",
         label = "Hutch LK",
-        subtitle = "oneapp.hutch.lk · 5s · 16 KB",
+        subtitle = "oneapp.hutch.lk · 5s (5m off) · 16 KB",
         mode = KeepAliveTargetMode.Custom,
         customHost = "https://oneapp.hutch.lk/",
         intervalSeconds = 5,
@@ -362,18 +363,28 @@ fun parseRootPingLatencyMs(stdout: String): Long? {
 
 /**
  * Computes effective sleep duration between pulses: scales up automatically when screen is off
- * and [screenOffBackoff] is enabled to preserve cellular modem battery.
+ * and [screenOffBackoff] is enabled to preserve cellular modem battery (5 min minimum for Hutch LK).
  */
 fun effectiveKeepAliveIntervalSeconds(
     baseSeconds: Int,
     isScreenInteractive: Boolean,
     screenOffBackoff: Boolean,
+    customHost: String = "",
 ): Int {
     val clamped = baseSeconds.coerceIn(MinKeepAliveIntervalSeconds, MaxKeepAliveIntervalSeconds)
     if (isScreenInteractive || !screenOffBackoff) {
         return clamped
     }
-    return maxOf(clamped * 3, 60).coerceAtMost(MaxKeepAliveIntervalSeconds)
+    return if (isHutchKeepAliveTarget(customHost)) {
+        maxOf(clamped, HutchScreenOffIntervalSeconds).coerceAtMost(MaxKeepAliveIntervalSeconds)
+    } else {
+        maxOf(clamped * 3, 60).coerceAtMost(MaxKeepAliveIntervalSeconds)
+    }
+}
+
+fun isHutchKeepAliveTarget(target: String): Boolean {
+    val host = sanitizeKeepAliveHost(target) ?: return false
+    return host == "oneapp.hutch.lk" || host.endsWith(".hutch.lk")
 }
 
 fun isSpecialSpeedtestDomain(target: String): Boolean {

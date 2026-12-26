@@ -135,8 +135,20 @@ fun App(
             stateStore = stateStore,
         )
     }
-    androidx.compose.runtime.DisposableEffect(mobileKeepAliveController) {
-        onDispose { mobileKeepAliveController.dispose() }
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    androidx.compose.runtime.DisposableEffect(lifecycleOwner, mobileKeepAliveController) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            when (event) {
+                androidx.lifecycle.Lifecycle.Event.ON_START -> mobileKeepAliveController.setUiActive(true)
+                androidx.lifecycle.Lifecycle.Event.ON_STOP -> mobileKeepAliveController.setUiActive(false)
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            mobileKeepAliveController.dispose()
+        }
     }
     val tipNotifier = remember(appContext) { AndroidToastTipNotifier(appContext) }
     val services = remember(

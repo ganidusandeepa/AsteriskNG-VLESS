@@ -507,6 +507,11 @@ class MobileKeepAliveService : Service() {
                         baseSeconds = currentConfig.sanitizedIntervalSeconds,
                         isScreenInteractive = isScreenInteractive,
                         screenOffBackoff = currentConfig.screenOffBackoff,
+                        customHost = if (currentConfig.mode == KeepAliveTargetMode.Custom) {
+                            currentConfig.customHost
+                        } else {
+                            ""
+                        },
                     )
                     delay(waitSeconds * 1_000L)
                 } else {

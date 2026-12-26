@@ -22,6 +22,8 @@ import engine.proxy.latency.ProxyServerLatencyTestMode
 import engine.proxy.latency.ProxyServerLatencyTestResult
 import engine.root.coexistence.ActiveNormalVpnSnapshot
 import engine.root.coexistence.NormalVpnCoexistence
+import engine.root.tuning.RootLowLatencyStatus
+import engine.root.tuning.RootLowLatencyTuner
 import features.proxy.server.usecase.ProxyServerImportResult
 import features.proxy.server.usecase.withImportedProxyServers
 import features.settings.usecase.RootBootScriptUseCase
@@ -45,6 +47,8 @@ internal data class VlessRootUiState(
     val selectedServer: VlessNodeSummary?,
     val servers: List<VlessNodeSummary>,
     val lowBatteryModeEnabled: Boolean,
+    val lowLatencyTcpEnabled: Boolean,
+    val lowLatencyTcpStatus: RootLowLatencyStatus,
     val normalVpnCoexistenceEnabled: Boolean,
     val normalVpnBypassPackages: List<String>,
     val activeNormalVpn: ActiveNormalVpnSnapshot,
@@ -68,16 +72,19 @@ internal class VlessRootController(
     private val proxyLatencyTester: AndroidProxyLatencyTester,
 ) {
     private val appContext = context.applicationContext
+    private val lowLatencyTuner = RootLowLatencyTuner(appContext)
     private val rootAvailableState = MutableStateFlow<Boolean?>(null)
+    private val lowLatencyStatusState = MutableStateFlow(RootLowLatencyStatus())
     private val activeNormalVpnState = MutableStateFlow(NormalVpnCoexistence.detectActiveNormalVpn(appContext))
     private val lastErrorState = MutableStateFlow<String?>(null)
 
     val uiState: StateFlow<VlessRootUiState> = combine(
         stateStore.state,
         rootAvailableState,
+        lowLatencyStatusState,
         activeNormalVpnState,
         lastErrorState,
-    ) { appState, rootAvailable, activeNormalVpn, lastError ->
+    ) { appState, rootAvailable, lowLatencyStatus, activeNormalVpn, lastError ->
         val vlessServers = appState.proxyServers.mapNotNull { serverState ->
             serverState.toVlessNodeSummaryOrNull(appState.selectedProxyServerId)
         }
@@ -90,6 +97,8 @@ internal class VlessRootController(
             selectedServer = selected,
             servers = vlessServers,
             lowBatteryModeEnabled = appState.enableRootDeepSleep && !appState.enableTrafficStatsNotification,
+            lowLatencyTcpEnabled = appState.enableRootLowLatencyTcp,
+            lowLatencyTcpStatus = lowLatencyStatus,
             normalVpnCoexistenceEnabled = appState.enableNormalVpnCoexistence,
             normalVpnBypassPackages = appState.normalVpnBypassPackages,
             activeNormalVpn = activeNormalVpn,
@@ -114,6 +123,8 @@ internal class VlessRootController(
             selectedServer = vlessServers.firstOrNull(VlessNodeSummary::isSelected),
             servers = vlessServers,
             lowBatteryModeEnabled = appState.enableRootDeepSleep && !appState.enableTrafficStatsNotification,
+            lowLatencyTcpEnabled = appState.enableRootLowLatencyTcp,
+            lowLatencyTcpStatus = lowLatencyStatusState.value,
             normalVpnCoexistenceEnabled = appState.enableNormalVpnCoexistence,
             normalVpnBypassPackages = appState.normalVpnBypassPackages,
             activeNormalVpn = activeNormalVpnState.value,
@@ -127,6 +138,26 @@ internal class VlessRootController(
         val granted = rootAccess.hasRootAccess()
         rootAvailableState.value = granted
         return granted
+    }
+
+    suspend fun refreshLowLatencyTcpStatus(): RootLowLatencyStatus {
+        return lowLatencyTuner.probeCurrent().also { status ->
+            lowLatencyStatusState.value = status
+        }
+    }
+
+    suspend fun setRootLowLatencyTcp(enabled: Boolean): RootLowLatencyStatus {
+        val status = if (enabled) {
+            lowLatencyTuner.apply()
+        } else {
+            lowLatencyTuner.restore()
+        }
+        lowLatencyStatusState.value = status
+        stateStore.update { current ->
+            val persisted = if (enabled) status.error == null else false
+            current.copy(enableRootLowLatencyTcp = persisted)
+        }
+        return status
     }
 
     fun refreshNormalVpnStatus(): ActiveNormalVpnSnapshot {
@@ -196,9 +227,11 @@ internal class VlessRootController(
         refreshNormalVpnStatus()
         val state = stateStore.state.value
         val server = state.selectedVlessOrAnyServer() ?: return ProxyServiceResult.MissingServer
-        return applyServiceResult(
+        val result = applyServiceResult(
             ProxyServiceUseCase(proxyEngine, requestVpnPermission).start(state, server),
         )
+        applyLowLatencyIfEnabled(state, result)
+        return result
     }
 
     suspend fun disconnect(): ProxyServiceResult {
@@ -214,9 +247,11 @@ internal class VlessRootController(
         refreshNormalVpnStatus()
         val state = stateStore.state.value
         val server = state.selectedVlessOrAnyServer()
-        return applyServiceResult(
+        val result = applyServiceResult(
             ProxyServiceUseCase(proxyEngine, requestVpnPermission).toggle(state, server),
         )
+        applyLowLatencyIfEnabled(state, result)
+        return result
     }
 
     suspend fun restart(
@@ -225,9 +260,21 @@ internal class VlessRootController(
         refreshNormalVpnStatus()
         val state = stateStore.state.value
         val server = state.selectedVlessOrAnyServer() ?: return ProxyServiceResult.MissingServer
-        return applyServiceResult(
+        val result = applyServiceResult(
             ProxyServiceUseCase(proxyEngine, requestVpnPermission).restart(state, server),
         )
+        applyLowLatencyIfEnabled(state, result)
+        return result
+    }
+
+    private suspend fun applyLowLatencyIfEnabled(state: AppState, result: ProxyServiceResult) {
+        if (result is ProxyServiceResult.Success &&
+            result.proxyRunning &&
+            state.runMode.isRootRunMode() &&
+            state.enableRootLowLatencyTcp
+        ) {
+            lowLatencyStatusState.value = lowLatencyTuner.apply()
+        }
     }
 
     suspend fun switchRootMode(mode: RootTransportMode): SwitchRunModeResult {

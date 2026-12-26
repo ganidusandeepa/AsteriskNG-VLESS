@@ -132,6 +132,22 @@ internal object KeepAliveProbe {
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (t: Throwable) {
+            val sinkholed = try {
+                val host = sanitizeKeepAliveHost(endpoint.displayHost)
+                if (host != null) {
+                    val addrs = if (network != null) network.getAllByName(host) else java.net.InetAddress.getAllByName(host)
+                    addrs.isNotEmpty() && addrs.all { it.isAnyLocalAddress || it.isLoopbackAddress }
+                } else {
+                    false
+                }
+            } catch (_: Throwable) {
+                false
+            }
+            val msg = if (sinkholed) {
+                "Blocked by hosts adblocker (grant root for DNS bypass)"
+            } else {
+                t.message?.take(64)?.ifBlank { null } ?: "Connection error (${endpoint.displayHost})"
+            }
             KeepAliveProbeOutcome(
                 host = endpoint.displayHost,
                 url = endpoint.url,
@@ -140,7 +156,7 @@ internal object KeepAliveProbe {
                 speedMbps = null,
                 httpCode = 0,
                 method = methodLabel,
-                error = t.message?.take(64)?.ifBlank { null } ?: "Connection error (${endpoint.displayHost})",
+                error = msg,
             )
         } finally {
             try {

@@ -120,6 +120,7 @@ fun VlessSettingsScreen(
     LaunchedEffect(Unit) {
         controller.checkRootStatus()
         controller.refreshNormalVpnStatus()
+        controller.refreshLowLatencyTcpStatus()
     }
 
     Column(
@@ -317,6 +318,48 @@ fun VlessSettingsScreen(
                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         updateAppState { current ->
                             current.copy(enableTrafficStatsNotification = !disabled)
+                        }
+                    },
+                )
+                SettingsInsetDivider()
+                val tcpStatus = state.lowLatencyTcpStatus
+                val tcpSubtitle = when {
+                    tcpStatus.error != null -> "Root error: ${tcpStatus.error}"
+                    state.lowLatencyTcpEnabled && tcpStatus.congestionControl.isNotBlank() -> {
+                        val bbrTag = if (tcpStatus.bbrSupported) " · fq pacing" else " · kernel lacks BBR"
+                        "Active: ${tcpStatus.congestionControl}$bbrTag · MTU probe"
+                    }
+                    tcpStatus.congestionControl.isNotBlank() && tcpStatus.bbrSupported -> {
+                        "Opt-in BBR, fq pacing & MTU probe (now ${tcpStatus.congestionControl})"
+                    }
+                    tcpStatus.congestionControl.isNotBlank() -> {
+                        "Opt-in buffers, TFO & MTU probe (now ${tcpStatus.congestionControl}, no BBR)"
+                    }
+                    else -> "Opt-in BBR, fq pacing & MTU probing (reversible)"
+                }
+                SettingsSwitchRow(
+                    symbol = MiuixIcons.Symbol.ConnectionSpeed,
+                    badgeColor = colors.connectedEmerald,
+                    title = "Low-Latency TCP (BBR)",
+                    subtitle = tcpSubtitle,
+                    checked = state.lowLatencyTcpEnabled,
+                    onCheckedChange = { enabled ->
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        scope.launch {
+                            try {
+                                val res = controller.setRootLowLatencyTcp(enabled)
+                                val msg = when {
+                                    res.error != null -> res.error
+                                    enabled && res.bbrSupported -> "Applied ${res.congestionControl} + ${res.appliedCount} TCP sysctls"
+                                    enabled -> "Applied ${res.appliedCount} TCP sysctls (kernel has no BBR)"
+                                    else -> "Restored default kernel TCP settings"
+                                }
+                                services.tipNotifier.show(msg)
+                            } catch (e: kotlinx.coroutines.CancellationException) {
+                                throw e
+                            } catch (t: Throwable) {
+                                services.tipNotifier.show(t.message ?: "TCP tuning failed")
+                            }
                         }
                     },
                 )
@@ -529,7 +572,7 @@ fun VlessSettingsScreen(
                     symbol = MiuixIcons.Symbol.Sleep,
                     badgeColor = colors.onSurfaceVariant,
                     title = "Screen-Off Low-Power Backoff",
-                    subtitle = "Slow down to 3x (min 60s) when display is off",
+                    subtitle = "3x / 60s min (5 min for Hutch LK) when display is off",
                     checked = kaCfg.screenOffBackoff,
                     onCheckedChange = { enabled ->
                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)

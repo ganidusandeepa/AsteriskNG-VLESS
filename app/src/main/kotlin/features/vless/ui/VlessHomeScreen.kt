@@ -3,7 +3,15 @@
 
 package features.vless.ui
 
-import android.net.TrafficStats
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import features.vless.PhysicalThroughputSampler
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -485,10 +493,14 @@ fun VlessHomeScreen(
                         batterySaverEnabled = batterySaverEnabled,
                     )
 
-                    // Live Throughput Sparkline Waveform (0 FPS idle when disconnected or Battery Saver)
+                    // Live Throughput Sparkline Waveform (physical WAN RX only; 0 FPS idle when disconnected or Battery Saver)
                     ThroughputSparkline(
                         isConnected = state.isRunning,
                         batterySaverEnabled = batterySaverEnabled,
+                        hasActiveVpn = state.activeNormalVpn.hasActiveNormalVpn ||
+                            !state.isRootMode ||
+                            state.transportMode == RootTransportMode.Tun2Socks,
+                        isRootMode = state.isRootMode,
                     )
 
                     // 3-Column Hairline-Divided Telemetry Bar
@@ -1310,47 +1322,90 @@ private fun formatDurationHms(totalSeconds: Long): String {
     return "%02d:%02d:%02d".format(h, m, s)
 }
 
+private fun isPhysicalWifiActive(cm: ConnectivityManager?): Boolean {
+    if (cm == null) return false
+    return try {
+        val active = cm.activeNetwork
+        val activeCaps = active?.let { cm.getNetworkCapabilities(it) }
+        if (activeCaps != null && !activeCaps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) {
+            return activeCaps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+        }
+        // When a VPN is the default network, inspect underlying non-VPN networks for Wi-Fi.
+        @Suppress("DEPRECATION")
+        cm.allNetworks.any { net ->
+            val caps = cm.getNetworkCapabilities(net) ?: return@any false
+            !caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) &&
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) &&
+                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        }
+    } catch (_: Throwable) {
+        false
+    }
+}
+
 @Composable
 private fun ThroughputSparkline(
     isConnected: Boolean,
     batterySaverEnabled: Boolean,
+    hasActiveVpn: Boolean,
+    isRootMode: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalVlessColors.current
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val maxSamples = 24
     val samples = remember { mutableStateListOf<Float>() }
     var currentMbps by remember { mutableStateOf(0f) }
+    var sampleUnavailable by remember { mutableStateOf(false) }
 
-    LaunchedEffect(isConnected, batterySaverEnabled) {
+    LaunchedEffect(isConnected, batterySaverEnabled, hasActiveVpn, isRootMode, lifecycleOwner) {
         if (!isConnected || batterySaverEnabled) {
             currentMbps = 0f
+            sampleUnavailable = false
             samples.clear()
             return@LaunchedEffect
         }
-        var lastBytes = TrafficStats.getTotalRxBytes()
-        var lastTimeMs = System.currentTimeMillis()
-        while (true) {
-            delay(1_500L)
-            val nowBytes = TrafficStats.getTotalRxBytes()
-            val nowTimeMs = System.currentTimeMillis()
-            val dtSec = ((nowTimeMs - lastTimeMs).coerceAtLeast(1L)) / 1_000.0
-            if (lastBytes >= 0L && nowBytes >= lastBytes) {
-                val deltaBytes = (nowBytes - lastBytes).toDouble()
-                val mbps = ((deltaBytes * 8.0) / 1_000_000.0 / dtSec).toFloat().coerceAtLeast(0f)
-                currentMbps = mbps
-                samples.add(mbps)
-                while (samples.size > maxSamples) {
-                    samples.removeAt(0)
+        val cm = context.getSystemService(ConnectivityManager::class.java)
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            val readSample = suspend {
+                val isWifiActive = isPhysicalWifiActive(cm)
+                withContext(Dispatchers.IO) {
+                    PhysicalThroughputSampler.readPhysicalRxBytes(
+                        hasActiveVpn = hasActiveVpn,
+                        isWifiActive = isWifiActive,
+                        isRootMode = isRootMode,
+                    )
                 }
             }
-            lastBytes = nowBytes
-            lastTimeMs = nowTimeMs
+            var lastBytes = readSample()
+            var lastTimeMs = System.currentTimeMillis()
+            sampleUnavailable = lastBytes < 0L
+            while (true) {
+                delay(1_500L)
+                val nowBytes = readSample()
+                val nowTimeMs = System.currentTimeMillis()
+                sampleUnavailable = nowBytes < 0L
+                val dtSec = ((nowTimeMs - lastTimeMs).coerceAtLeast(1L)) / 1_000.0
+                if (lastBytes >= 0L && nowBytes >= lastBytes) {
+                    val deltaBytes = (nowBytes - lastBytes).toDouble()
+                    val mbps = ((deltaBytes * 8.0) / 1_000_000.0 / dtSec).toFloat().coerceAtLeast(0f)
+                    currentMbps = mbps
+                    samples.add(mbps)
+                    while (samples.size > maxSamples) {
+                        samples.removeAt(0)
+                    }
+                }
+                lastBytes = nowBytes
+                lastTimeMs = nowTimeMs
+            }
         }
     }
 
     val rateLabel = when {
         !isConnected -> "IDLE"
         batterySaverEnabled -> "SAVING"
+        sampleUnavailable -> "TUNNEL"
         currentMbps >= 10f -> "%.1f Mbps".format(currentMbps)
         currentMbps >= 0.1f -> "%.2f Mbps".format(currentMbps)
         else -> "%.0f Kbps".format(currentMbps * 1_000f)
@@ -1366,7 +1421,7 @@ private fun ThroughputSparkline(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = "THROUGHPUT (RX)",
+                text = if (hasActiveVpn) "THROUGHPUT (PHY RX)" else "THROUGHPUT (RX)",
                 style = MaterialTheme.typography.labelMedium.copy(fontSize = 9.5.sp),
                 color = colors.outline,
             )

@@ -700,7 +700,7 @@ fun KeepAliveConfigSheet(
                             color = colors.onSurface,
                         )
                         Text(
-                            text = "Slow cadence (3× / 60s min) while locked to save battery",
+                            text = "Slow cadence (3× / 60s min · 5 min for Hutch LK) while locked",
                             style = MaterialTheme.typography.bodySmall,
                             color = colors.onSurfaceVariant,
                         )
