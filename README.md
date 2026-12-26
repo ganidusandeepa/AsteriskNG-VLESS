@@ -1,6 +1,7 @@
 # AsteriskNG VLESS (`arm64-v8a`)
 
 Root-first VLESS Android client based on AsteriskNG (**full source code on the [`main`](../../tree/main) branch**), featuring:
+- **Ultra-Low-Battery Rust Daemon Optimizations (`libasterisk_keepalive.so`)** — `/proc/net/dev` active-traffic skip (skips periodic pulses when physical cellular `rmnet*`/`ccmni*` already moved `>= 8 KB`), zero-wakeup Wi-Fi / no-cellular standby via Linux `NETLINK_ROUTE` (`RTMGRP_LINK | RTMGRP_IPV4_IFADDR | RTMGRP_IPV6_IFADDR` with `poll(..., -1)`), and HTTP/TLS persistent socket reuse (`ReusablePulseClient`) during short intervals (`<= 60s`) with bounded `Content-Length`/chunked framing and redundant `status.json` flash-write suppression
 - **Hutch LK HTTP 403 Fix** — omits `Range`, `?r=<nonce>`, and foreign `Referer` headers on Hutch/Custom targets, adds `Accept-Language` + `Sec-Fetch-*` headers, retries once cleanly on `403`, and treats WAF `403`/`405` on Custom endpoints as live bearer checks so keep-alive stops failing or hammering the WAF
 - **GeoIP & Rule Resources Fix + Pure AMOLED Redesign** — verified jsDelivr CDN mirror fallback (`cdn.jsdelivr.net` / `testingcf.jsdelivr.net` / `fastly.jsdelivr.net`), proxy-to-direct fallback on HTTP `403`/`408`/`429`/`5xx` and IO errors, `Accept-Encoding: identity`, `.dat` HTML error-page rejection, resilient batch updates, live per-file progress bars + inline error text, and a redesigned pure-AMOLED `Geo & Rules` screen
 - **VPN Exit IP Card** — new pure-AMOLED card on Home below the Hero card performing a single lookup on connect (or manual refresh, zero background polling) strictly via the local SOCKS5 tunnel proxy when available, with location/ISP, `TUNNEL` badge, copy, and hide/show toggle
@@ -24,9 +25,9 @@ Root-first VLESS Android client based on AsteriskNG (**full source code on the [
 - **R8-minified, resource-shrunk `arm64-v8a` release build** (signed with debug keystore for direct Android install)
 
 ## Download & Install
-- **APK:** [`AsteriskNG-arm64-v8a-release.apk`](./AsteriskNG-arm64-v8a-release.apk) (`arm64-v8a` only, `24.79 MiB` / `25,991,142` bytes)
-- **SHA-256:** `c48603b5ec65d1bb93180610e25afe26596539b8425859035d7ff39cd15449b5`
+- **APK:** [`AsteriskNG-arm64-v8a-release.apk`](./AsteriskNG-arm64-v8a-release.apk) (`arm64-v8a` only, `24.79 MiB` / `25,997,626` bytes)
+- **SHA-256:** `8d405deb5bf58a81e9b9bd5b64d07c8d074e07dd237ad557286b33bc7f600b8e`
 - **Source Code:** [`main` branch](../../tree/main)
-- **Tests / Lint:** 12/12 Rust tests, 42/42 Android unit tests, 0 lint errors
+- **Tests / Lint:** 16/16 Rust tests, 42/42 Android unit tests, 0 lint errors
 
 > **Note on TLS / `allowInsecure`:** Bundled Xray-core v26.12.25 permanently removed `"allowInsecure": true`. Legacy `insecure=1` / `allowInsecure=1` VLESS links now auto-convert on import using `verifyPeerCertByName` (`vcn`) when `sni != host`; if a server uses a **self-signed** certificate, add `&pcs=<SHA256_HEX>` for certificate pinning.
