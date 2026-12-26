@@ -1268,12 +1268,411 @@ fn http_get(
     Err(io::Error::new(io::ErrorKind::Other, "too many redirects"))
 }
 
+const ACTIVE_TRAFFIC_SKIP_BYTES: u64 = 8 * 1024;
+const KEEP_ALIVE_REUSE_MAX_INTERVAL_SEC: u64 = 60;
+const KEEP_ALIVE_IDLE_MAX_SECS: u64 = 75;
+
+enum PulseStream {
+    Plain(TcpStream),
+    Tls(StreamOwned<ClientConnection, TcpStream>),
+}
+
+impl Read for PulseStream {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        match self {
+            PulseStream::Plain(s) => s.read(buf),
+            PulseStream::Tls(s) => s.read(buf),
+        }
+    }
+}
+
+impl Write for PulseStream {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        match self {
+            PulseStream::Plain(s) => s.write(buf),
+            PulseStream::Tls(s) => s.write(buf),
+        }
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        match self {
+            PulseStream::Plain(s) => s.flush(),
+            PulseStream::Tls(s) => s.flush(),
+        }
+    }
+}
+
+struct CachedPulseConn {
+    scheme: String,
+    host: String,
+    port: u16,
+    used_iface: String,
+    last_used: Instant,
+    stream: PulseStream,
+}
+
+struct ReusablePulseClient {
+    slot: Option<CachedPulseConn>,
+}
+
+impl ReusablePulseClient {
+    fn new() -> Self {
+        Self { slot: None }
+    }
+
+    fn clear(&mut self) {
+        self.slot = None;
+    }
+
+    fn take_matching(&mut self, scheme: &str, host: &str, port: u16) -> Option<CachedPulseConn> {
+        let matches = self.slot.as_ref().map_or(false, |c| {
+            c.scheme == scheme
+                && c.host.eq_ignore_ascii_case(host)
+                && c.port == port
+                && c.last_used.elapsed() < Duration::from_secs(KEEP_ALIVE_IDLE_MAX_SECS)
+        });
+        if matches {
+            self.slot.take()
+        } else {
+            self.slot = None;
+            None
+        }
+    }
+
+    fn build_request(
+        parsed: &ParsedUrl,
+        referer: &str,
+        accept: &str,
+        range_bytes: Option<usize>,
+        keep_alive: bool,
+    ) -> String {
+        let origin = referer.trim_end_matches('/');
+        let conn_hdr = if keep_alive { "keep-alive" } else { "close" };
+        let mut req = format!(
+            "GET {} HTTP/1.1\r\nHost: {}\r\nUser-Agent: {}\r\nAccept: {}\r\nAccept-Language: en-US,en;q=0.9\r\nConnection: {}\r\nCache-Control: no-cache, no-store\r\nPragma: no-cache\r\n",
+            parsed.path_and_query,
+            host_header(parsed),
+            BROWSER_UA,
+            accept,
+            conn_hdr
+        );
+        if !referer.is_empty() {
+            req.push_str(&format!("Referer: {}\r\nOrigin: {}\r\n", referer, origin));
+        } else {
+            req.push_str("Sec-Fetch-Dest: document\r\nSec-Fetch-Mode: navigate\r\nSec-Fetch-Site: none\r\n");
+        }
+        if let Some(n) = range_bytes {
+            if n > 0 {
+                req.push_str(&format!("Range: bytes=0-{}\r\n", n - 1));
+            }
+        }
+        req.push_str("\r\n");
+        req
+    }
+
+    fn open_stream(
+        parsed: &ParsedUrl,
+        tls_config: &Arc<ClientConfig>,
+        candidates: &[CellCandidate],
+        timeout: Duration,
+    ) -> io::Result<(PulseStream, String)> {
+        let (tcp, used_iface) =
+            connect_tcp_with_fallback(&parsed.host, parsed.port, candidates, timeout)?;
+        if parsed.scheme == "https" {
+            let server_name = rustls::pki_types::ServerName::try_from(parsed.host.clone())
+                .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "bad SNI host"))?;
+            let conn = ClientConnection::new(Arc::clone(tls_config), server_name)
+                .map_err(|e| io::Error::new(io::ErrorKind::Other, format!("TLS: {}", e)))?;
+            Ok((PulseStream::Tls(StreamOwned::new(conn, tcp)), used_iface))
+        } else {
+            Ok((PulseStream::Plain(tcp), used_iface))
+        }
+    }
+
+    fn single_pulse(
+        &mut self,
+        url: &str,
+        referer: &str,
+        accept: &str,
+        range_bytes: Option<usize>,
+        max_body_bytes: usize,
+        keep_alive: bool,
+        tls_config: &Arc<ClientConfig>,
+        candidates: &[CellCandidate],
+        timeout: Duration,
+    ) -> io::Result<(HttpResult, String, bool)> {
+        let parsed = parse_url(url)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "invalid URL"))?;
+        let req = Self::build_request(&parsed, referer, accept, range_bytes, keep_alive);
+
+        // Try reusing the persistent HTTP/TLS connection first (saves full TCP + TLS handshake).
+        if keep_alive {
+            if let Some(mut cached) = self.take_matching(&parsed.scheme, &parsed.host, parsed.port) {
+                let started = Instant::now();
+                if let Ok((res, reusable)) = perform_http_exchange_ex(
+                    &mut cached.stream,
+                    req.as_bytes(),
+                    max_body_bytes,
+                    started,
+                    true,
+                ) {
+                    if !matches!(res.status_code, 301 | 302 | 303 | 307 | 308) {
+                        let iface = cached.used_iface.clone();
+                        if reusable {
+                            cached.last_used = Instant::now();
+                            self.slot = Some(cached);
+                        }
+                        return Ok((res, iface, true));
+                    }
+                }
+            }
+        } else {
+            self.clear();
+        }
+
+        // Fresh connect (rustls still uses in-memory TLS session ticket resumption automatically).
+        let mut current_url = url.to_string();
+        let started = Instant::now();
+        for hop in 0..=MAX_REDIRECTS {
+            let hop_parsed = parse_url(&current_url)
+                .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "invalid URL"))?;
+            let hop_keep_alive = keep_alive && hop == 0;
+            let hop_req = Self::build_request(&hop_parsed, referer, accept, range_bytes, hop_keep_alive);
+            let (mut stream, used_iface) =
+                Self::open_stream(&hop_parsed, tls_config, candidates, timeout)?;
+            let (res, reusable) = perform_http_exchange_ex(
+                &mut stream,
+                hop_req.as_bytes(),
+                max_body_bytes,
+                started,
+                hop_keep_alive,
+            )?;
+            if matches!(res.status_code, 301 | 302 | 303 | 307 | 308) {
+                if let Some(loc) = res.location.as_deref() {
+                    let next_url = if loc.starts_with("http://") || loc.starts_with("https://") {
+                        loc.to_string()
+                    } else if loc.starts_with('/') {
+                        format!("{}://{}{}", hop_parsed.scheme, host_header(&hop_parsed), loc)
+                    } else {
+                        return Ok((res, used_iface, false));
+                    };
+                    current_url = next_url;
+                    continue;
+                }
+            }
+            if hop_keep_alive && reusable {
+                self.slot = Some(CachedPulseConn {
+                    scheme: hop_parsed.scheme,
+                    host: hop_parsed.host,
+                    port: hop_parsed.port,
+                    used_iface: used_iface.clone(),
+                    last_used: Instant::now(),
+                    stream,
+                });
+            }
+            return Ok((res, used_iface, false));
+        }
+
+        Err(io::Error::new(io::ErrorKind::Other, "too many redirects"))
+    }
+
+    fn execute(
+        &mut self,
+        ep: &Endpoint,
+        pulse_bytes: usize,
+        keep_alive: bool,
+        tls_config: &Arc<ClientConfig>,
+        candidates: &[CellCandidate],
+    ) -> Result<(u64, u64, f64, u16, String, bool), String> {
+        let is_custom = ep.source == "Custom";
+        let is_hutch = is_hutch_target(&ep.url) || is_hutch_target(&ep.display_host);
+        let referer = if ep.source == "Fast.com" {
+            "https://fast.com/"
+        } else if ep.source == "Ookla" || ep.source == "Speedtest" {
+            "https://www.speedtest.net/"
+        } else {
+            ""
+        };
+
+        let mut run_attempt = |url: &str, clean_browser_get: bool, force_fresh: bool| -> io::Result<(HttpResult, String, bool)> {
+            if force_fresh {
+                self.clear();
+            }
+            let req_url = if clean_browser_get {
+                url.to_string()
+            } else {
+                append_cache_buster(url, epoch_nanos())
+            };
+            let req_referer = if clean_browser_get { "" } else { referer };
+            let req_accept = if clean_browser_get {
+                "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
+            } else {
+                "*/*"
+            };
+            let req_range = if clean_browser_get {
+                None
+            } else {
+                Some(pulse_bytes)
+            };
+            self.single_pulse(
+                &req_url,
+                req_referer,
+                req_accept,
+                req_range,
+                pulse_bytes,
+                keep_alive,
+                tls_config,
+                candidates,
+                Duration::from_secs(8),
+            )
+        };
+
+        let (mut res, mut used_iface, mut reused) = match run_attempt(&ep.url, is_hutch, false) {
+            Ok(ok) => ok,
+            Err(err)
+                if ep.source == "Ookla"
+                    && ep.url.starts_with("https://")
+                    && (err.to_string().contains("TLS:") || err.kind() == io::ErrorKind::InvalidData) =>
+            {
+                let http_url = ep.url.replacen("https://", "http://", 1);
+                match run_attempt(&http_url, false, true) {
+                    Ok(ok) => ok,
+                    Err(e) => {
+                        self.clear();
+                        return Err(format!("{}", e));
+                    }
+                }
+            }
+            Err(err) => {
+                self.clear();
+                return Err(format!("{}", err));
+            }
+        };
+
+        if res.status_code == 403 && !is_hutch {
+            if let Ok((retry_res, retry_iface, retry_reused)) = run_attempt(&ep.url, true, true) {
+                res = retry_res;
+                used_iface = retry_iface;
+                reused = retry_reused;
+            }
+        }
+
+        if !is_keepalive_status_ok(res.status_code, is_custom) {
+            self.clear();
+            return Err(format!("HTTP {} from {}", res.status_code, ep.display_host));
+        }
+
+        let bytes = res.body.len() as u64;
+        let mbps = if bytes >= 1024 && (200..=399).contains(&res.status_code) {
+            let dl_ms = res.total_ms.saturating_sub(res.ttfb_ms).max(15);
+            let div_ms = if bytes >= 32 * 1024 {
+                dl_ms
+            } else {
+                res.total_ms.max(1)
+            };
+            (bytes as f64 * 8.0) / (div_ms as f64 * 1000.0)
+        } else {
+            -1.0
+        };
+        Ok((res.ttfb_ms, bytes, mbps, res.status_code, used_iface, reused))
+    }
+}
+
+fn is_physical_cellular_iface(raw_name: &str) -> bool {
+    let name = raw_name.trim().to_ascii_lowercase();
+    if name.is_empty() {
+        return false;
+    }
+    const EXCLUDED: &[&str] = &[
+        "lo", "tun", "tap", "ppp", "wg", "v4-", "dummy", "veth", "docker", "ifb", "sit",
+        "ip6tnl", "rmnet_r_ims", "rmnet_ims", "wlan", "eth", "p2p", "br-", "bond",
+    ];
+    if EXCLUDED.iter().any(|p| name == *p || name.starts_with(p)) {
+        return false;
+    }
+    const INCLUDED: &[&str] = &["rmnet", "ccmni", "pdp", "seth", "wwan"];
+    INCLUDED.iter().any(|p| name.starts_with(p))
+}
+
+fn parse_cellular_total_bytes(proc_net_dev: &str) -> Option<u64> {
+    let mut total = 0u64;
+    let mut matched = false;
+    for line in proc_net_dev.lines() {
+        let Some((iface, rest)) = line.split_once(':') else {
+            continue;
+        };
+        if !is_physical_cellular_iface(iface) {
+            continue;
+        }
+        let mut fields = rest.split_whitespace();
+        let Some(rx) = fields.next().and_then(|s| s.parse::<u64>().ok()) else {
+            continue;
+        };
+        let Some(tx) = fields.nth(7).and_then(|s| s.parse::<u64>().ok()) else {
+            continue;
+        };
+        total = total.saturating_add(rx).saturating_add(tx);
+        matched = true;
+    }
+    if matched { Some(total) } else { None }
+}
+
+fn read_cellular_total_bytes() -> Option<u64> {
+    fs::read_to_string("/proc/net/dev")
+        .ok()
+        .and_then(|s| parse_cellular_total_bytes(&s))
+}
+
+fn should_skip_pulse_for_active_traffic(
+    prev_total: Option<u64>,
+    current_total: Option<u64>,
+    min_delta_bytes: u64,
+) -> bool {
+    match (prev_total, current_total) {
+        (Some(prev), Some(curr)) => curr >= prev && (curr - prev) >= min_delta_bytes,
+        _ => false,
+    }
+}
+
+fn has_complete_chunked_body(input: &[u8]) -> bool {
+    let mut pos = 0usize;
+    while pos < input.len() {
+        let Some(rel_end) = input[pos..].windows(2).position(|w| w == b"\r\n") else {
+            return false;
+        };
+        let size_line = String::from_utf8_lossy(&input[pos..pos + rel_end]);
+        let hex = size_line.split(';').next().unwrap_or("").trim();
+        let Ok(chunk_len) = usize::from_str_radix(hex, 16) else {
+            return false;
+        };
+        pos += rel_end + 2;
+        if chunk_len == 0 {
+            return pos + 2 <= input.len() && &input[pos..pos + 2] == b"\r\n";
+        }
+        if pos + chunk_len + 2 > input.len() {
+            return false;
+        }
+        pos += chunk_len + 2;
+    }
+    false
+}
+
 fn perform_http_exchange<S: Read + Write>(
     stream: &mut S,
     request: &[u8],
     max_body_bytes: usize,
     started: Instant,
 ) -> io::Result<HttpResult> {
+    perform_http_exchange_ex(stream, request, max_body_bytes, started, false).map(|(r, _)| r)
+}
+
+fn perform_http_exchange_ex<S: Read + Write>(
+    stream: &mut S,
+    request: &[u8],
+    max_body_bytes: usize,
+    started: Instant,
+    allow_keep_alive: bool,
+) -> io::Result<(HttpResult, bool)> {
     stream.write_all(request)?;
     stream.flush()?;
 
@@ -1311,6 +1710,7 @@ fn perform_http_exchange<S: Read + Write>(
     let header_str = String::from_utf8_lossy(&raw[..header_end]);
     let mut lines = header_str.split("\r\n");
     let status_line = lines.next().unwrap_or("");
+    let is_http_10 = status_line.starts_with("HTTP/1.0");
     let status_code = status_line
         .split_whitespace()
         .nth(1)
@@ -1320,6 +1720,7 @@ fn perform_http_exchange<S: Read + Write>(
     let mut is_chunked = false;
     let mut location: Option<String> = None;
     let mut content_length: Option<usize> = None;
+    let mut server_wants_close = is_http_10;
     for line in lines {
         if let Some((k, v)) = line.split_once(':') {
             let kl = k.trim().to_ascii_lowercase();
@@ -1328,6 +1729,14 @@ fn perform_http_exchange<S: Read + Write>(
                 "transfer-encoding" => {
                     if vt.to_ascii_lowercase().contains("chunked") {
                         is_chunked = true;
+                    }
+                }
+                "connection" => {
+                    let vl = vt.to_ascii_lowercase();
+                    if vl.contains("close") {
+                        server_wants_close = true;
+                    } else if vl.contains("keep-alive") {
+                        server_wants_close = false;
                     }
                 }
                 "location" => location = Some(vt.to_string()),
@@ -1339,31 +1748,53 @@ fn perform_http_exchange<S: Read + Write>(
 
     let body_start = header_end + 4;
     let mut body_raw = raw[body_start..].to_vec();
+    let should_read_body = if allow_keep_alive {
+        content_length.is_some() || is_chunked || matches!(status_code, 200..=299)
+    } else {
+        matches!(status_code, 200..=299)
+    };
     let read_target = match content_length {
         Some(cl) => cl.min(max_body_bytes),
         None => max_body_bytes,
     };
 
-    if matches!(status_code, 200..=299) && body_raw.len() < read_target {
+    if should_read_body && body_raw.len() < read_target {
         while body_raw.len() < read_target {
             if STOP_FLAG.load(Ordering::SeqCst) {
+                break;
+            }
+            if is_chunked && has_complete_chunked_body(&body_raw) {
                 break;
             }
             let remaining = read_target - body_raw.len();
             let to_read = buf.len().min(remaining);
             match stream.read(&mut buf[..to_read]) {
-                Ok(0) => break,
+                Ok(0) => {
+                    server_wants_close = true;
+                    break;
+                }
                 Ok(n) => body_raw.extend_from_slice(&buf[..n]),
                 Err(ref e)
                     if e.kind() == io::ErrorKind::WouldBlock
                         || e.kind() == io::ErrorKind::TimedOut =>
                 {
+                    server_wants_close = true;
                     break;
                 }
-                Err(_) => break,
+                Err(_) => {
+                    server_wants_close = true;
+                    break;
+                }
             }
         }
     }
+
+    let framed_complete = match (content_length, is_chunked) {
+        (Some(cl), false) => cl <= max_body_bytes && body_raw.len() == cl,
+        (_, true) => has_complete_chunked_body(&body_raw),
+        (None, false) => matches!(status_code, 204 | 304) && body_raw.is_empty(),
+    };
+    let reusable = allow_keep_alive && !server_wants_close && framed_complete;
 
     let body = if is_chunked {
         decode_chunked(&body_raw)
@@ -1371,13 +1802,16 @@ fn perform_http_exchange<S: Read + Write>(
         body_raw
     };
 
-    Ok(HttpResult {
-        status_code,
-        location,
-        body,
-        ttfb_ms: ttfb_ms.unwrap_or(1),
-        total_ms: started.elapsed().as_millis().max(1) as u64,
-    })
+    Ok((
+        HttpResult {
+            status_code,
+            location,
+            body,
+            ttfb_ms: ttfb_ms.unwrap_or(1),
+            total_ms: started.elapsed().as_millis().max(1) as u64,
+        },
+        reusable,
+    ))
 }
 
 fn find_header_end(buf: &[u8]) -> Option<usize> {
@@ -1958,6 +2392,7 @@ struct SleepWatcher {
     wake_read_fd: libc::c_int,
     wake_write_fd: libc::c_int,
     inotify_fd: libc::c_int,
+    netlink_fd: libc::c_int,
     config_file_name: String,
 }
 
@@ -2013,10 +2448,40 @@ impl SleepWatcher {
             }
         }
 
+        let mut netlink_fd: libc::c_int = -1;
+        unsafe {
+            let fd = libc::socket(
+                libc::AF_NETLINK,
+                libc::SOCK_RAW | libc::SOCK_NONBLOCK | libc::SOCK_CLOEXEC,
+                libc::NETLINK_ROUTE,
+            );
+            if fd >= 0 {
+                let mut addr: libc::sockaddr_nl = std::mem::zeroed();
+                addr.nl_family = libc::AF_NETLINK as libc::sa_family_t;
+                addr.nl_pid = 0;
+                // Standard Linux ABI multicast group bitmasks from <linux/rtnetlink.h>.
+                const RTMGRP_LINK: u32 = 1;
+                const RTMGRP_IPV4_IFADDR: u32 = 0x10;
+                const RTMGRP_IPV6_IFADDR: u32 = 0x100;
+                addr.nl_groups = RTMGRP_LINK | RTMGRP_IPV4_IFADDR | RTMGRP_IPV6_IFADDR;
+                let rc = libc::bind(
+                    fd,
+                    &addr as *const libc::sockaddr_nl as *const libc::sockaddr,
+                    std::mem::size_of::<libc::sockaddr_nl>() as libc::socklen_t,
+                );
+                if rc == 0 {
+                    netlink_fd = fd;
+                } else {
+                    libc::close(fd);
+                }
+            }
+        }
+
         Self {
             wake_read_fd,
             wake_write_fd,
             inotify_fd,
+            netlink_fd,
             config_file_name,
         }
     }
@@ -2032,6 +2497,26 @@ impl SleepWatcher {
                     self.wake_read_fd,
                     buf.as_mut_ptr() as *mut libc::c_void,
                     buf.len(),
+                )
+            };
+            if n <= 0 {
+                break;
+            }
+        }
+    }
+
+    fn drain_netlink(&self) {
+        if self.netlink_fd < 0 {
+            return;
+        }
+        let mut buf = [0u8; 4096];
+        loop {
+            let n = unsafe {
+                libc::recv(
+                    self.netlink_fd,
+                    buf.as_mut_ptr() as *mut libc::c_void,
+                    buf.len(),
+                    libc::MSG_DONTWAIT,
                 )
             };
             if n <= 0 {
@@ -2085,21 +2570,33 @@ impl SleepWatcher {
         matched
     }
 
-    fn sleep_until_change(&self, config_path: &str, baseline: &Config, seconds: u64) {
+    fn sleep_until_change(
+        &self,
+        config_path: &str,
+        baseline: &Config,
+        seconds: u64,
+        wake_on_netlink: bool,
+    ) {
+        let infinite_standby = wake_on_netlink && self.netlink_fd >= 0 && self.inotify_fd >= 0;
         let deadline = Instant::now() + Duration::from_secs(seconds);
         while !STOP_FLAG.load(Ordering::SeqCst) {
-            let now = Instant::now();
-            if now >= deadline {
-                break;
-            }
-            let remaining_ms = deadline.duration_since(now).as_millis();
-            // Zero periodic wakeups when inotify is active; fallback to 5s slices only if unavailable.
-            let wait_ms = if self.inotify_fd >= 0 {
-                remaining_ms.min(i32::MAX as u128) as libc::c_int
+            let wait_ms: libc::c_int = if infinite_standby {
+                // True 0-wakeup standby on Wi-Fi / no cellular until signal, config write, or netlink event.
+                -1
             } else {
-                remaining_ms.min(5_000) as libc::c_int
+                let now = Instant::now();
+                if now >= deadline {
+                    break;
+                }
+                let remaining_ms = deadline.duration_since(now).as_millis();
+                if self.inotify_fd >= 0 {
+                    remaining_ms.min(i32::MAX as u128) as libc::c_int
+                } else {
+                    remaining_ms.min(5_000) as libc::c_int
+                }
             };
 
+            let use_nl = wake_on_netlink && self.netlink_fd >= 0;
             let mut pfds = [
                 libc::pollfd {
                     fd: self.wake_read_fd,
@@ -2111,8 +2608,19 @@ impl SleepWatcher {
                     events: libc::POLLIN,
                     revents: 0,
                 },
+                libc::pollfd {
+                    fd: if use_nl { self.netlink_fd } else { -1 },
+                    events: libc::POLLIN,
+                    revents: 0,
+                },
             ];
-            let nfds = if self.inotify_fd >= 0 { 2 } else { 1 };
+            let nfds = if use_nl {
+                3
+            } else if self.inotify_fd >= 0 {
+                2
+            } else {
+                1
+            };
             let prc = unsafe { libc::poll(pfds.as_mut_ptr(), nfds, wait_ms) };
             if STOP_FLAG.load(Ordering::SeqCst) {
                 break;
@@ -2131,6 +2639,10 @@ impl SleepWatcher {
                     false
                 };
                 if config_touched && config_requires_wakeup(config_path, baseline) {
+                    break;
+                }
+                if use_nl && (pfds[2].revents & libc::POLLIN) != 0 {
+                    self.drain_netlink();
                     break;
                 }
             } else if self.inotify_fd < 0 && config_requires_wakeup(config_path, baseline) {
@@ -2161,6 +2673,11 @@ impl Drop for SleepWatcher {
         if self.inotify_fd >= 0 {
             unsafe {
                 libc::close(self.inotify_fd);
+            }
+        }
+        if self.netlink_fd >= 0 {
+            unsafe {
+                libc::close(self.netlink_fd);
             }
         }
     }
@@ -2262,6 +2779,10 @@ fn main() {
     let mut endpoints: Vec<Endpoint> = Vec::new();
     let mut cursor = 0usize;
     let mut last_resolve: Option<Instant> = None;
+    let mut pulse_client = ReusablePulseClient::new();
+    let mut last_cell_bytes: Option<u64> = read_cellular_total_bytes();
+    let mut force_next_pulse = true;
+    let mut last_standby_net = String::new();
 
     status.push_log("Rust Keep-Alive daemon started".to_string());
     write_atomic(&status_path, &status.to_json());
@@ -2280,6 +2801,8 @@ fn main() {
                 endpoints.clear();
                 cursor = 0;
                 last_resolve = None;
+                pulse_client.clear();
+                force_next_pulse = true;
             }
         }
 
@@ -2289,20 +2812,24 @@ fn main() {
 
         let (cell_candidates, wifi_up) = detect_cellular_candidates();
         if cfg.cellular_only && (cell_candidates.is_empty() || wifi_up) {
-            status.running = true;
-            status.waiting_cellular = true;
-            status.network = if wifi_up {
-                String::from("Wi-Fi")
-            } else {
-                String::from("No Cellular")
-            };
-            status.iface = String::new();
-            status.method = String::from("Rust Standby");
-            write_atomic(&status_path, &status.to_json());
+            let net_label = if wifi_up { "Wi-Fi" } else { "No Cellular" };
+            pulse_client.clear();
+            last_cell_bytes = None;
+            force_next_pulse = true;
+            if last_standby_net != net_label || status.method != "Rust Standby" {
+                last_standby_net = net_label.to_string();
+                status.running = true;
+                status.waiting_cellular = true;
+                status.network = net_label.to_string();
+                status.iface = String::new();
+                status.method = String::from("Rust Standby");
+                write_atomic(&status_path, &status.to_json());
+            }
             let standby_sec = if cfg.screen_interactive { 30 } else { 60 };
-            watcher.sleep_until_change(&config_path, &cfg, standby_sec);
+            watcher.sleep_until_change(&config_path, &cfg, standby_sec, true);
             continue;
         }
+        last_standby_net.clear();
         let primary_iface = cell_candidates
             .first()
             .map(|c| c.name.clone())
@@ -2316,6 +2843,31 @@ fn main() {
         };
         status.iface = primary_iface.clone();
         status.waiting_cellular = false;
+
+        let effective_interval = effective_interval_sec(&cfg);
+        let reuse_socket = effective_interval <= KEEP_ALIVE_REUSE_MAX_INTERVAL_SEC;
+        if !reuse_socket {
+            pulse_client.clear();
+        }
+
+        // Skip redundant keep-alive pulses when real cellular traffic already kept the bearer warm.
+        if !force_next_pulse && !cell_candidates.is_empty() {
+            let curr_cell_bytes = read_cellular_total_bytes();
+            if should_skip_pulse_for_active_traffic(
+                last_cell_bytes,
+                curr_cell_bytes,
+                ACTIVE_TRAFFIC_SKIP_BYTES,
+            ) {
+                last_cell_bytes = curr_cell_bytes;
+                if status.method != "Rust Skip (Active)" {
+                    status.method = String::from("Rust Skip (Active)");
+                    status.error.clear();
+                    write_atomic(&status_path, &status.to_json());
+                }
+                watcher.sleep_until_change(&config_path, &cfg, effective_interval, false);
+                continue;
+            }
+        }
 
         let should_resolve = endpoints.is_empty()
             || last_resolve
@@ -2333,7 +2885,7 @@ fn main() {
             status.error = String::from("No live Speedtest/Fast.com servers found");
             status.method = String::from("Rust No Endpoints");
             write_atomic(&status_path, &status.to_json());
-            watcher.sleep_until_change(&config_path, &cfg, 12);
+            watcher.sleep_until_change(&config_path, &cfg, 12, false);
             continue;
         };
 
@@ -2343,8 +2895,9 @@ fn main() {
             "HTTP"
         };
 
-        match execute_pulse(&ep, cfg.pulse_bytes, &tls_config, &cell_candidates) {
-            Ok((rtt_ms, bytes, mbps, code, used_iface)) => {
+        force_next_pulse = false;
+        match pulse_client.execute(&ep, cfg.pulse_bytes, reuse_socket, &tls_config, &cell_candidates) {
+            Ok((rtt_ms, bytes, mbps, code, used_iface, reused)) => {
                 status.ping_count += 1;
                 status.active_host = ep.display_host.clone();
                 status.active_url = ep.url.clone();
@@ -2353,19 +2906,26 @@ fn main() {
                 status.bytes = bytes;
                 status.http_code = code;
                 status.iface = used_iface.clone();
-                status.method = format!("Rust {} {} [{}]", ep.source, scheme_label, used_iface);
+                let reuse_tag = if reused { " Reused" } else { "" };
+                let waf_tag = if code == 403 || code == 405 { " WAF" } else { "" };
+                status.method = format!(
+                    "Rust {} {}{}{} [{}]",
+                    ep.source, scheme_label, waf_tag, reuse_tag, used_iface
+                );
                 status.last_success_ms = epoch_ms();
                 status.error.clear();
                 status.push_log(format!(
-                    "✓ {} [{}] · {}ms · {} ({})",
+                    "✓ {} [{}]{} · {}ms · {} ({})",
                     ep.display_host,
                     used_iface,
+                    reuse_tag,
                     rtt_ms,
                     format_bytes(bytes),
                     format_speed(mbps)
                 ));
                 write_atomic(&status_path, &status.to_json());
-                watcher.sleep_until_change(&config_path, &cfg, effective_interval_sec(&cfg));
+                last_cell_bytes = read_cellular_total_bytes();
+                watcher.sleep_until_change(&config_path, &cfg, effective_interval, false);
             }
             Err(err) => {
                 status.active_host = ep.display_host.clone();
@@ -2385,12 +2945,13 @@ fn main() {
                     last_resolve = None;
                 }
                 write_atomic(&status_path, &status.to_json());
+                last_cell_bytes = read_cellular_total_bytes();
                 let retry_sec = if !cfg.screen_interactive && cfg.screen_off_backoff {
                     15
                 } else {
                     4
                 };
-                watcher.sleep_until_change(&config_path, &cfg, retry_sec);
+                watcher.sleep_until_change(&config_path, &cfg, retry_sec, false);
             }
         }
     }
@@ -2629,5 +3190,83 @@ v4-rmnet_data1\t00000000\t00000000\t0001\t0\t0\t0\t00000000\t0\t0\t0\n";
         assert!(!is_keepalive_status_ok(403, false));
         assert!(!is_keepalive_status_ok(500, true));
         assert!(!is_keepalive_status_ok(404, true));
+    }
+
+    #[test]
+    fn parses_cellular_total_bytes_excludes_vpn_clat_wifi_ims() {
+        let sample = "\
+Inter-|   Receive                                                |  Transmit
+ face |bytes    packets errs drop fifo frame compressed multicast|bytes    packets errs drop fifo colls carrier compressed
+    lo: 99999 10 0 0 0 0 0 0 99999 10 0 0 0 0 0 0
+  tun0: 88888 10 0 0 0 0 0 0 44444 10 0 0 0 0 0 0
+ wlan0: 77777 10 0 0 0 0 0 0 33333 10 0 0 0 0 0 0
+v4-rmnet_data0: 66666 10 0 0 0 0 0 0 22222 10 0 0 0 0 0 0
+rmnet_r_ims00: 55555 10 0 0 0 0 0 0 11111 10 0 0 0 0 0 0
+rmnet_data0: 10000 10 0 0 0 0 0 0 5000 10 0 0 0 0 0 0
+ccmni1: 2000 5 0 0 0 0 0 0 1000 5 0 0 0 0 0 0
+";
+        assert_eq!(parse_cellular_total_bytes(sample), Some(18_000));
+        assert_eq!(parse_cellular_total_bytes("lo: 1 0 0 0 0 0 0 0 2 0 0 0 0 0 0 0\n"), None);
+    }
+
+    #[test]
+    fn skips_pulse_only_when_delta_exceeds_threshold() {
+        assert!(!should_skip_pulse_for_active_traffic(None, Some(50_000), ACTIVE_TRAFFIC_SKIP_BYTES));
+        assert!(!should_skip_pulse_for_active_traffic(Some(10_000), None, ACTIVE_TRAFFIC_SKIP_BYTES));
+        assert!(!should_skip_pulse_for_active_traffic(Some(50_000), Some(10_000), ACTIVE_TRAFFIC_SKIP_BYTES));
+        assert!(!should_skip_pulse_for_active_traffic(Some(10_000), Some(14_000), ACTIVE_TRAFFIC_SKIP_BYTES));
+        assert!(should_skip_pulse_for_active_traffic(Some(10_000), Some(20_000), ACTIVE_TRAFFIC_SKIP_BYTES));
+    }
+
+    #[test]
+    fn detects_complete_chunked_body_for_keep_alive_reuse() {
+        assert!(has_complete_chunked_body(b"5\r\nhello\r\n0\r\n\r\n"));
+        assert!(!has_complete_chunked_body(b"5\r\nhello\r\n"));
+        assert!(!has_complete_chunked_body(b"5\r\nhel"));
+        assert!(has_complete_chunked_body(b"0\r\n\r\n"));
+    }
+
+    #[test]
+    fn reusable_pulse_client_reuses_persistent_http_socket() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 2048];
+            for _ in 0..2 {
+                let n = stream.read(&mut buf).unwrap();
+                assert!(n > 0);
+                let resp = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: keep-alive\r\n\r\nok";
+                stream.write_all(resp).unwrap();
+                stream.flush().unwrap();
+            }
+        });
+
+        let tcp = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        let mut client = ReusablePulseClient {
+            slot: Some(CachedPulseConn {
+                scheme: String::from("http"),
+                host: String::from("example.test"),
+                port,
+                used_iface: String::from("lo"),
+                last_used: Instant::now(),
+                stream: PulseStream::Plain(tcp),
+            }),
+        };
+        let tls = build_tls_config();
+        let ep = Endpoint {
+            url: format!("http://example.test:{}/", port),
+            display_host: String::from("example.test"),
+            source: "Custom",
+        };
+        // Both calls reuse the pre-connected socket (never calling connect/DNS).
+        let r1 = client.execute(&ep, 4096, true, &tls, &[]).unwrap();
+        let r2 = client.execute(&ep, 4096, true, &tls, &[]).unwrap();
+        assert!(r1.5);
+        assert!(r2.5);
+        assert_eq!(r1.1, 2);
+        assert_eq!(r2.1, 2);
+        assert!(client.slot.is_some());
+        server.join().unwrap();
     }
 }
