@@ -144,7 +144,7 @@ internal object KeepAliveTargetResolver {
         }
 
         val healthy = probeResults
-            .filter { it.second.httpCode in 200..399 && it.second.latencyMs != null }
+            .filter { it.second.error == null && it.second.latencyMs != null }
             .sortedBy { it.second.latencyMs }
             .map { it.first }
 

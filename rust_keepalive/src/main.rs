@@ -1217,7 +1217,7 @@ fn http_get(
             .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "invalid URL"))?;
         let origin = referer.trim_end_matches('/');
         let mut req = format!(
-            "GET {} HTTP/1.1\r\nHost: {}\r\nUser-Agent: {}\r\nAccept: {}\r\nConnection: close\r\nCache-Control: no-cache, no-store\r\nPragma: no-cache\r\n",
+            "GET {} HTTP/1.1\r\nHost: {}\r\nUser-Agent: {}\r\nAccept: {}\r\nAccept-Language: en-US,en;q=0.9\r\nConnection: close\r\nCache-Control: no-cache, no-store\r\nPragma: no-cache\r\n",
             parsed.path_and_query,
             host_header(&parsed),
             BROWSER_UA,
@@ -1225,6 +1225,8 @@ fn http_get(
         );
         if !referer.is_empty() {
             req.push_str(&format!("Referer: {}\r\nOrigin: {}\r\n", referer, origin));
+        } else {
+            req.push_str("Sec-Fetch-Dest: document\r\nSec-Fetch-Mode: navigate\r\nSec-Fetch-Site: none\r\n");
         }
         if let Some(n) = range_bytes {
             if n > 0 {
@@ -1766,23 +1768,39 @@ fn resolve_endpoints(
     let mut others: Vec<Endpoint> = Vec::new();
     for (idx, ep) in unique.into_iter().enumerate() {
         if idx < 4 && !STOP_FLAG.load(Ordering::SeqCst) {
-            let busted = append_cache_buster(&ep.url, epoch_nanos());
+            let is_custom = ep.source == "Custom";
+            let is_hutch = is_hutch_target(&ep.url) || is_hutch_target(&ep.display_host);
+            let probe_url = if is_hutch {
+                ep.url.clone()
+            } else {
+                append_cache_buster(&ep.url, epoch_nanos())
+            };
             let referer = if ep.source == "Fast.com" {
                 "https://fast.com/"
-            } else {
+            } else if ep.source == "Ookla" || ep.source == "Speedtest" {
                 "https://www.speedtest.net/"
+            } else {
+                ""
             };
+            let accept = if is_hutch {
+                "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
+            } else {
+                "*/*"
+            };
+            let range = if is_hutch { None } else { Some(4096) };
             match http_get(
-                &busted,
+                &probe_url,
                 tls_config,
                 cell_candidates,
                 referer,
-                "*/*",
-                Some(4096),
+                accept,
+                range,
                 4096,
                 Duration::from_secs(4),
             ) {
-                Ok((r, _)) if (200..=399).contains(&r.status_code) => scored.push((r.ttfb_ms, ep)),
+                Ok((r, _)) if is_keepalive_status_ok(r.status_code, is_custom) => {
+                    scored.push((r.ttfb_ms, ep))
+                }
                 _ => others.push(ep),
             }
         } else {
@@ -1795,12 +1813,18 @@ fn resolve_endpoints(
     final_list
 }
 
+fn is_keepalive_status_ok(status_code: u16, is_custom: bool) -> bool {
+    (200..=399).contains(&status_code) || (is_custom && matches!(status_code, 403 | 405))
+}
+
 fn execute_pulse(
     ep: &Endpoint,
     pulse_bytes: usize,
     tls_config: &Arc<ClientConfig>,
     candidates: &[CellCandidate],
 ) -> Result<(u64, u64, f64, u16, String), String> {
+    let is_custom = ep.source == "Custom";
+    let is_hutch = is_hutch_target(&ep.url) || is_hutch_target(&ep.display_host);
     let referer = if ep.source == "Fast.com" {
         "https://fast.com/"
     } else if ep.source == "Ookla" || ep.source == "Speedtest" {
@@ -1809,21 +1833,36 @@ fn execute_pulse(
         ""
     };
 
-    let attempt = |url: &str| -> io::Result<(HttpResult, String)> {
-        let busted = append_cache_buster(url, epoch_nanos());
+    let attempt = |url: &str, clean_browser_get: bool| -> io::Result<(HttpResult, String)> {
+        let req_url = if clean_browser_get {
+            url.to_string()
+        } else {
+            append_cache_buster(url, epoch_nanos())
+        };
+        let req_referer = if clean_browser_get { "" } else { referer };
+        let req_accept = if clean_browser_get {
+            "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
+        } else {
+            "*/*"
+        };
+        let req_range = if clean_browser_get {
+            None
+        } else {
+            Some(pulse_bytes)
+        };
         http_get(
-            &busted,
+            &req_url,
             tls_config,
             candidates,
-            referer,
-            "*/*",
-            Some(pulse_bytes),
+            req_referer,
+            req_accept,
+            req_range,
             pulse_bytes,
             Duration::from_secs(8),
         )
     };
 
-    let (res, used_iface) = match attempt(&ep.url) {
+    let (mut res, mut used_iface) = match attempt(&ep.url, is_hutch) {
         Ok(ok) => ok,
         Err(err)
             if ep.source == "Ookla"
@@ -1831,17 +1870,25 @@ fn execute_pulse(
                 && (err.to_string().contains("TLS:") || err.kind() == io::ErrorKind::InvalidData) =>
         {
             let http_url = ep.url.replacen("https://", "http://", 1);
-            attempt(&http_url).map_err(|e| format!("{}", e))?
+            attempt(&http_url, false).map_err(|e| format!("{}", e))?
         }
         Err(err) => return Err(format!("{}", err)),
     };
 
-    if !(200..=399).contains(&res.status_code) {
+    // If a WAF/Cloudflare returns 403 on a Range + cache-buster request, retry once with a plain browser GET.
+    if res.status_code == 403 && !is_hutch {
+        if let Ok((retry_res, retry_iface)) = attempt(&ep.url, true) {
+            res = retry_res;
+            used_iface = retry_iface;
+        }
+    }
+
+    if !is_keepalive_status_ok(res.status_code, is_custom) {
         return Err(format!("HTTP {} from {}", res.status_code, ep.display_host));
     }
 
     let bytes = res.body.len() as u64;
-    let mbps = if bytes >= 1024 {
+    let mbps = if bytes >= 1024 && (200..=399).contains(&res.status_code) {
         let dl_ms = res.total_ms.saturating_sub(res.ttfb_ms).max(15);
         let div_ms = if bytes >= 32 * 1024 {
             dl_ms
@@ -2571,5 +2618,16 @@ v4-rmnet_data1\t00000000\t00000000\t0001\t0\t0\t0\t00000000\t0\t0\t0\n";
                 "2405:6b00::53".parse::<IpAddr>().unwrap(),
             ]
         );
+    }
+
+    #[test]
+    fn accepts_waf_403_only_for_custom_endpoints() {
+        assert!(is_keepalive_status_ok(200, false));
+        assert!(is_keepalive_status_ok(206, true));
+        assert!(is_keepalive_status_ok(403, true));
+        assert!(is_keepalive_status_ok(405, true));
+        assert!(!is_keepalive_status_ok(403, false));
+        assert!(!is_keepalive_status_ok(500, true));
+        assert!(!is_keepalive_status_ok(404, true));
     }
 }

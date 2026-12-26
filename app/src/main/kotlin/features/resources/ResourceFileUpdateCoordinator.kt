@@ -96,6 +96,9 @@ internal data class ResourceFileUpdateQueueState(
     val running: ResourceFileUpdateQueueEntry? = null,
     val pending: List<ResourceFileUpdateQueueEntry> = emptyList(),
     val completionRevision: Long = 0,
+    val activeTarget: ResourceFileUpdateTarget? = null,
+    val progressPercent: Int? = null,
+    val lastErrors: Map<ResourceFileUpdateTarget, String> = emptyMap(),
 )
 
 internal val ResourceFileUpdateQueueState.isBusy: Boolean
@@ -139,6 +142,9 @@ internal class ResourceFileUpdateCoordinator(
     private val pending = ArrayDeque<ResourceFileUpdateQueueEntry>()
     private var running: ResourceFileUpdateQueueEntry? = null
     private var completionRevision = 0L
+    private var activeTarget: ResourceFileUpdateTarget? = null
+    private var progressPercent: Int? = null
+    private val lastErrors = LinkedHashMap<ResourceFileUpdateTarget, String>()
     private var nextEntryId = 1L
     private var worker: Job? = null
     private var runningJob: Job? = null
@@ -148,6 +154,23 @@ internal class ResourceFileUpdateCoordinator(
 
     private val mutableResults = MutableSharedFlow<ResourceFileUpdateResult>(extraBufferCapacity = 16)
     val results: SharedFlow<ResourceFileUpdateResult> = mutableResults.asSharedFlow()
+
+    fun reportProgress(target: ResourceFileUpdateTarget, percent: Int?) = synchronized(lock) {
+        if (activeTarget != target || progressPercent != percent) {
+            activeTarget = target
+            progressPercent = percent
+            publishStateLocked()
+        }
+    }
+
+    fun recordTargetOutcome(target: ResourceFileUpdateTarget, errorMessage: String?) = synchronized(lock) {
+        if (errorMessage.isNullOrBlank()) {
+            lastErrors.remove(target)
+        } else {
+            lastErrors[target] = errorMessage.take(120)
+        }
+        publishStateLocked()
+    }
 
     fun enqueue(request: ResourceFileUpdateRequest): Boolean = synchronized(lock) {
         if (request.targets.isEmpty()) return false
@@ -246,6 +269,8 @@ internal class ResourceFileUpdateCoordinator(
             synchronized(lock) {
                 running = null
                 runningJob = null
+                activeTarget = null
+                progressPercent = null
                 completionRevision += 1
                 publishStateLocked()
             }
@@ -256,6 +281,8 @@ internal class ResourceFileUpdateCoordinator(
     private fun clearAfterScopeCancellation() = synchronized(lock) {
         runningJob = null
         running = null
+        activeTarget = null
+        progressPercent = null
         pending.clear()
         worker = null
         publishStateLocked()
@@ -266,6 +293,9 @@ internal class ResourceFileUpdateCoordinator(
             running = running,
             pending = pending.toList(),
             completionRevision = completionRevision,
+            activeTarget = activeTarget,
+            progressPercent = progressPercent,
+            lastErrors = lastErrors.toMap(),
         )
     }
 }

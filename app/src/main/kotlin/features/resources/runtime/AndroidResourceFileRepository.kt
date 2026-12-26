@@ -85,6 +85,8 @@ internal class AndroidResourceFileRepository(
         source: ResourceFileUpdateSource,
         options: ResourceFileUpdateOptions,
         customResourceFiles: List<CustomResourceFileState> = emptyList(),
+        onProgress: (features.resources.ResourceFileUpdateTarget, Int?) -> Unit = { _, _ -> },
+        onTargetOutcome: (features.resources.ResourceFileUpdateTarget, String?) -> Unit = { _, _ -> },
     ): ResourceFilesStatus = withContext(Dispatchers.IO) {
         updateTargets(
             downloads = UpdateableResourceFileKinds.map { kind ->
@@ -92,6 +94,8 @@ internal class AndroidResourceFileRepository(
             } + customResourceFiles.mapNotNull { customFile -> customFile.toDownloadTargetOrNull() },
             options = options,
             customResourceFiles = customResourceFiles,
+            onProgress = onProgress,
+            onTargetOutcome = onTargetOutcome,
         )
     }
 
@@ -100,11 +104,15 @@ internal class AndroidResourceFileRepository(
         source: ResourceFileUpdateSource,
         options: ResourceFileUpdateOptions,
         customResourceFiles: List<CustomResourceFileState> = emptyList(),
+        onProgress: (features.resources.ResourceFileUpdateTarget, Int?) -> Unit = { _, _ -> },
+        onTargetOutcome: (features.resources.ResourceFileUpdateTarget, String?) -> Unit = { _, _ -> },
     ): ResourceFilesStatus = withContext(Dispatchers.IO) {
         updateTargets(
             downloads = listOf(kind.toDownloadTarget(source)),
             options = options,
             customResourceFiles = customResourceFiles,
+            onProgress = onProgress,
+            onTargetOutcome = onTargetOutcome,
         )
     }
 
@@ -112,11 +120,15 @@ internal class AndroidResourceFileRepository(
         customFile: CustomResourceFileState,
         options: ResourceFileUpdateOptions,
         customResourceFiles: List<CustomResourceFileState> = emptyList(),
+        onProgress: (features.resources.ResourceFileUpdateTarget, Int?) -> Unit = { _, _ -> },
+        onTargetOutcome: (features.resources.ResourceFileUpdateTarget, String?) -> Unit = { _, _ -> },
     ): ResourceFilesStatus = withContext(Dispatchers.IO) {
         updateTargets(
             downloads = listOfNotNull(customFile.toDownloadTargetOrNull()),
             options = options,
             customResourceFiles = customResourceFiles,
+            onProgress = onProgress,
+            onTargetOutcome = onTargetOutcome,
         )
     }
 
@@ -124,19 +136,31 @@ internal class AndroidResourceFileRepository(
         downloads: List<ResourceFileDownloadTarget>,
         options: ResourceFileUpdateOptions,
         customResourceFiles: List<CustomResourceFileState>,
+        onProgress: (features.resources.ResourceFileUpdateTarget, Int?) -> Unit,
+        onTargetOutcome: (features.resources.ResourceFileUpdateTarget, String?) -> Unit,
     ): ResourceFilesStatus {
         if (downloads.isEmpty()) {
             return store.currentStatus(customResourceFiles)
         }
         store.dataDir.mkdirs()
+        store.assetsDir.mkdirs()
         AndroidResourceFileDownloadCancellation.begin()
         currentCoroutineContext().ensureActive()
         val notifier = AndroidResourceFileDownloadNotifier(appContext)
+        val failures = mutableListOf<Pair<String, String>>()
+        var lastFailure: Throwable? = null
         val result = runCatching {
             downloads.forEachIndexed { index, download ->
                 try {
                     notifier.showProgress(download.displayName, progress = null, force = true)
+                    onProgress(download.target, null)
                     downloader.download(download.url, download.targetFile, options) { downloadedBytes, totalBytes ->
+                        val singlePct = if (totalBytes > 0L) {
+                            ((downloadedBytes.toDouble() / totalBytes.toDouble()) * 100.0).toInt().coerceIn(0, 100)
+                        } else {
+                            null
+                        }
+                        onProgress(download.target, singlePct)
                         notifier.showProgress(
                             fileName = download.displayName,
                             progress = overallProgress(
@@ -148,10 +172,23 @@ internal class AndroidResourceFileRepository(
                         )
                     }
                     download.applyPermissions()
+                    onTargetOutcome(download.target, null)
                 } catch (error: Throwable) {
                     if (error is AndroidResourceFileDownloadCancelledException) throw error
-                    throw ResourceFileDownloadFailedException(download.displayName, error)
+                    val reason = error.message?.take(80)?.ifBlank { null } ?: error::class.simpleName.orEmpty()
+                    onTargetOutcome(download.target, reason)
+                    failures += download.displayName to reason
+                    lastFailure = error
                 }
+            }
+            if (failures.isNotEmpty()) {
+                val summary = if (failures.size == 1) {
+                    "${failures[0].first}: ${failures[0].second}"
+                } else {
+                    val names = failures.joinToString(", ") { it.first }
+                    "${failures.size}/${downloads.size} failed ($names)"
+                }
+                throw ResourceFileDownloadBatchException(summary, lastFailure)
             }
             store.currentStatus(customResourceFiles)
         }
@@ -182,6 +219,7 @@ internal class AndroidResourceFileRepository(
         val updateUrl = url.trim()
         if (updateUrl.isBlank()) return null
         return ResourceFileDownloadTarget(
+            target = features.resources.ResourceFileUpdateTarget.Custom(id),
             displayName = name,
             url = updateUrl,
             targetFile = target,
@@ -198,6 +236,7 @@ internal class AndroidResourceFileRepository(
             ResourceFileKind.XrayCore -> error("${ResourceFileKind.XrayCore.displayName} cannot be updated from URL")
         }
         return ResourceFileDownloadTarget(
+            target = features.resources.ResourceFileUpdateTarget.BuiltIn(this),
             displayName = displayName,
             url = updateUrl,
             targetFile = store.file(this),
@@ -304,6 +343,7 @@ internal class AndroidResourceFileRepository(
 }
 
 private data class ResourceFileDownloadTarget(
+    val target: features.resources.ResourceFileUpdateTarget,
     val displayName: String,
     val url: String,
     val targetFile: java.io.File,
@@ -318,7 +358,7 @@ private val UpdateableResourceFileKinds = listOf(
     ResourceFileKind.DirectCidrIpv6,
 )
 
-private class ResourceFileDownloadFailedException(
-    fileName: String,
-    cause: Throwable,
-) : RuntimeException("$fileName: ${cause.message ?: cause::class.simpleName.orEmpty()}", cause)
+private class ResourceFileDownloadBatchException(
+    message: String,
+    cause: Throwable?,
+) : RuntimeException(message, cause)

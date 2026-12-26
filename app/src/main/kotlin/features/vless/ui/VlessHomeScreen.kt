@@ -3,15 +3,24 @@
 
 package features.vless.ui
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
+import app.LocalAppStateStore
+import app.collectAppState
+import engine.network.toPortOrNull
 import features.vless.PhysicalThroughputSampler
+import features.vless.VpnExitIpChecker
+import features.vless.VpnExitIpInfo
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import top.yukonga.miuix.kmp.icon.symbol.Copy
+import top.yukonga.miuix.kmp.icon.symbol.Refresh
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -131,6 +140,8 @@ fun VlessHomeScreen(
     val scope = rememberCoroutineScope()
     val haptics = LocalHapticFeedback.current
 
+    val appState by LocalAppStateStore.current.collectAppState()
+    val context = LocalContext.current
     var isConnecting by remember { mutableStateOf(false) }
     var endpointExpanded by remember { mutableStateOf(true) }
     var showKeepAliveSheet by remember { mutableStateOf(false) }
@@ -138,6 +149,38 @@ fun VlessHomeScreen(
     var heroPingResult by remember { mutableStateOf<ProxyServerLatencyTestResult?>(null) }
     var isTestingLatency by remember { mutableStateOf(false) }
     var sessionSeconds by remember { mutableLongStateOf(0L) }
+    var exitIpInfo by remember { mutableStateOf<VpnExitIpInfo?>(null) }
+    var isFetchingExitIp by remember { mutableStateOf(false) }
+    var exitIpError by remember { mutableStateOf<String?>(null) }
+    var hideExitIp by remember { mutableStateOf(false) }
+
+    val refreshExitIp: () -> Unit = {
+        if (!isFetchingExitIp) {
+            scope.launch {
+                isFetchingExitIp = true
+                exitIpError = null
+                try {
+                    val result = VpnExitIpChecker.fetch(
+                        fallbackProxyPort = appState.localProxyPort.toPortOrNull(),
+                        fallbackProxyUsername = appState.localProxyUsername.trim(),
+                        fallbackProxyPassword = appState.localProxyPassword,
+                    )
+                    result.onSuccess { info ->
+                        exitIpInfo = info
+                        exitIpError = null
+                    }.onFailure { err ->
+                        exitIpError = err.message?.take(48) ?: "Lookup failed"
+                    }
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (t: Throwable) {
+                    exitIpError = t.message?.take(48) ?: "Lookup failed"
+                } finally {
+                    isFetchingExitIp = false
+                }
+            }
+        }
+    }
 
     LaunchedEffect(Unit) {
         controller.checkRootStatus()
@@ -146,6 +189,38 @@ fun VlessHomeScreen(
 
     LaunchedEffect(state.selectedServer?.id) {
         heroPingResult = null
+    }
+
+    // Fetch VPN exit IP once after tunnel connects (0 background polling timers).
+    LaunchedEffect(state.isRunning, state.selectedServer?.id) {
+        if (!state.isRunning) {
+            exitIpInfo = null
+            exitIpError = null
+            isFetchingExitIp = false
+            return@LaunchedEffect
+        }
+        delay(1_200L)
+        isFetchingExitIp = true
+        exitIpError = null
+        try {
+            val result = VpnExitIpChecker.fetch(
+                fallbackProxyPort = appState.localProxyPort.toPortOrNull(),
+                fallbackProxyUsername = appState.localProxyUsername.trim(),
+                fallbackProxyPassword = appState.localProxyPassword,
+            )
+            result.onSuccess { info ->
+                exitIpInfo = info
+                exitIpError = null
+            }.onFailure { err ->
+                exitIpError = err.message?.take(48) ?: "Lookup failed"
+            }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (t: Throwable) {
+            exitIpError = t.message?.take(48) ?: "Lookup failed"
+        } finally {
+            isFetchingExitIp = false
+        }
     }
 
     // Session timer runs strictly when connected (1x/sec), 0 timers when disconnected
@@ -626,6 +701,31 @@ fun VlessHomeScreen(
                 modifier = Modifier.matchParentSize(),
             )
         }
+
+        // VPN Exit IP Card (fetched once on connect or manual refresh; zero polling)
+        VpnExitIpCard(
+            backdrop = backdrop,
+            batterySaverEnabled = batterySaverEnabled,
+            isConnected = state.isRunning,
+            info = exitIpInfo,
+            isLoading = isFetchingExitIp,
+            error = exitIpError,
+            hidden = hideExitIp,
+            onToggleHidden = {
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                hideExitIp = !hideExitIp
+            },
+            onRefresh = {
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                refreshExitIp()
+            },
+            onCopyIp = { ip ->
+                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                val cm = context.getSystemService(ClipboardManager::class.java)
+                cm?.setPrimaryClip(ClipData.newPlainText("VPN Exit IP", ip))
+                scope.launch { services.tipNotifier.show("Copied exit IP") }
+            },
+        )
 
         // Active Endpoint Card (Expandable, NO cheesy vertical left bar)
         val chevronRotation by animateFloatAsState(
@@ -1505,3 +1605,181 @@ private fun ThroughputSparkline(
         }
     }
 }
+
+@Composable
+private fun VpnExitIpCard(
+    backdrop: Backdrop?,
+    batterySaverEnabled: Boolean,
+    isConnected: Boolean,
+    info: VpnExitIpInfo?,
+    isLoading: Boolean,
+    error: String?,
+    hidden: Boolean,
+    onToggleHidden: () -> Unit,
+    onRefresh: () -> Unit,
+    onCopyIp: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = LocalVlessColors.current
+    val statusDotColor = when {
+        !isConnected -> colors.outline
+        isLoading -> colors.latencyAmber
+        info != null -> colors.connectedEmerald
+        !error.isNullOrBlank() -> colors.errorRed
+        else -> colors.outline
+    }
+    val ipDisplay = when {
+        !isConnected -> "Not connected"
+        isLoading && info == null -> "Detecting exit IP…"
+        info != null && hidden -> "• • • • . • • • . • • •"
+        info != null -> info.ip
+        !error.isNullOrBlank() -> "Unavailable"
+        else -> "Tap refresh"
+    }
+    val metaLine = when {
+        !isConnected -> "Connect to inspect your tunnel exit IP"
+        info != null -> {
+            listOf(info.countryCode, info.city, info.org)
+                .filter { it.isNotBlank() }
+                .joinToString(" · ")
+                .ifBlank { if (info.viaLocalProxy) "Verified via tunnel SOCKS5" else "Direct tunnel route" }
+        }
+        !error.isNullOrBlank() -> error
+        else -> "Single lookup on connect (0 polling)"
+    }
+
+    LiquidGlassSurface(
+        shape = RoundedCornerShape(22.dp),
+        backdrop = backdrop,
+        blurRadius = 22.dp,
+        containerColor = colors.surfaceContainer,
+        glassAlpha = 0.88f,
+        batterySaverEnabled = batterySaverEnabled,
+        modifier = modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 13.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(6.5.dp)
+                            .clip(CircleShape)
+                            .background(statusDotColor),
+                    )
+                    Text(
+                        text = "VPN EXIT IP",
+                        style = MaterialTheme.typography.labelMedium.copy(fontSize = 10.sp),
+                        color = colors.outline,
+                    )
+                    if (isConnected && info?.viaLocalProxy == true) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(colors.connectedEmerald.copy(alpha = 0.14f))
+                                .padding(horizontal = 6.dp, vertical = 2.dp),
+                        ) {
+                            Text(
+                                text = "TUNNEL",
+                                style = VlessMonoStyle.copy(fontSize = 9.sp, fontWeight = FontWeight.SemiBold),
+                                color = colors.connectedEmerald,
+                            )
+                        }
+                    }
+                }
+
+                if (isConnected) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        if (info != null) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(colors.surfaceContainerHigh)
+                                    .clickable(onClick = onToggleHidden)
+                                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                            ) {
+                                Text(
+                                    text = if (hidden) "Show" else "Hide",
+                                    style = VlessMonoStyle.copy(fontSize = 10.sp, fontWeight = FontWeight.Medium),
+                                    color = colors.onSurfaceVariant,
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .size(28.dp)
+                                    .clip(CircleShape)
+                                    .background(colors.surfaceContainerHigh)
+                                    .clickable { onCopyIp(info.ip) },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    painter = rememberSymbolPainter(MiuixIcons.Symbol.Copy),
+                                    contentDescription = "Copy exit IP",
+                                    tint = colors.onSurface,
+                                    modifier = Modifier.size(13.dp),
+                                )
+                            }
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(28.dp)
+                                .clip(CircleShape)
+                                .background(colors.surfaceContainerHigh)
+                                .clickable(enabled = !isLoading, onClick = onRefresh),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                painter = rememberSymbolPainter(MiuixIcons.Symbol.Refresh),
+                                contentDescription = "Refresh exit IP",
+                                tint = if (isLoading) colors.latencyAmber else colors.onSurface,
+                                modifier = Modifier.size(14.dp),
+                            )
+                        }
+                    }
+                }
+            }
+
+            Column(
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+                modifier = if (isConnected && info != null) {
+                    Modifier.clickable { onCopyIp(info.ip) }
+                } else {
+                    Modifier
+                },
+            ) {
+                Text(
+                    text = ipDisplay,
+                    style = VlessMonoStyle.copy(
+                        fontSize = if (isConnected && info != null) 18.sp else 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    ),
+                    color = if (isConnected && info != null) colors.onSurface else colors.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = metaLine,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (!error.isNullOrBlank() && info == null && isConnected) colors.errorRed else colors.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+

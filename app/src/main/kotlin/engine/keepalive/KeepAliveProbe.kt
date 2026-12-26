@@ -38,15 +38,58 @@ internal object KeepAliveProbe {
         network: Network?,
         timeoutMs: Int = 6_000,
     ): KeepAliveProbeOutcome = withContext(Dispatchers.IO) {
-        val bustedUrl = appendCacheBuster(endpoint.url, System.nanoTime())
-        val isHttps = bustedUrl.startsWith("https://", ignoreCase = true)
-        val methodLabel = "${endpoint.source} ${if (isHttps) "HTTPS" else "HTTP"}"
+        val isCustom = endpoint.source.equals("Custom", ignoreCase = true)
+        val isHutch = isHutchKeepAliveTarget(endpoint.url) || isHutchKeepAliveTarget(endpoint.displayHost)
         val desiredBytes = targetBytes.coerceIn(256, 512 * 1024)
 
+        val first = runSingleHttpPulse(
+            endpoint = endpoint,
+            requestUrl = if (isHutch) endpoint.url else appendCacheBuster(endpoint.url, System.nanoTime()),
+            useRange = !isHutch,
+            sendReferer = !isHutch && !isCustom,
+            desiredBytes = desiredBytes,
+            network = network,
+            timeoutMs = timeoutMs,
+        )
+        val finalOutcome = if (first.httpCode == 403 && !isHutch) {
+            runSingleHttpPulse(
+                endpoint = endpoint,
+                requestUrl = endpoint.url,
+                useRange = false,
+                sendReferer = false,
+                desiredBytes = desiredBytes,
+                network = network,
+                timeoutMs = timeoutMs,
+            )
+        } else {
+            first
+        }
+
+        if (isCustom && (finalOutcome.httpCode == 403 || finalOutcome.httpCode == 405) && finalOutcome.latencyMs != null) {
+            finalOutcome.copy(
+                method = "${finalOutcome.method} (WAF)",
+                error = null,
+            )
+        } else {
+            finalOutcome
+        }
+    }
+
+    private fun runSingleHttpPulse(
+        endpoint: KeepAliveEndpoint,
+        requestUrl: String,
+        useRange: Boolean,
+        sendReferer: Boolean,
+        desiredBytes: Int,
+        network: Network?,
+        timeoutMs: Int,
+    ): KeepAliveProbeOutcome {
+        val isHttps = requestUrl.startsWith("https://", ignoreCase = true)
+        val methodLabel = "${endpoint.source} ${if (isHttps) "HTTPS" else "HTTP"}"
         var connection: HttpURLConnection? = null
         val tStart = SystemClock.elapsedRealtime()
-        try {
-            val url = URL(bustedUrl)
+        return try {
+            val url = URL(requestUrl)
             connection = (if (network != null) {
                 network.openConnection(url)
             } else {
@@ -59,22 +102,28 @@ internal object KeepAliveProbe {
             connection.useCaches = false
             connection.requestMethod = "GET"
             connection.setRequestProperty("User-Agent", BrowserUserAgent)
-            connection.setRequestProperty("Accept", "*/*")
+            connection.setRequestProperty(
+                "Accept",
+                if (useRange) "*/*" else "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+            )
+            connection.setRequestProperty("Accept-Language", "en-US,en;q=0.9")
             connection.setRequestProperty("Connection", "keep-alive")
             connection.setRequestProperty("Cache-Control", "no-cache, no-store")
             connection.setRequestProperty("Pragma", "no-cache")
-            if (desiredBytes > 0) {
+            if (useRange && desiredBytes > 0) {
                 connection.setRequestProperty("Range", "bytes=0-${desiredBytes - 1}")
             }
-            when {
-                endpoint.source.equals("Fast.com", ignoreCase = true) -> {
-                    connection.setRequestProperty("Referer", "https://fast.com/")
-                    connection.setRequestProperty("Origin", "https://fast.com")
-                }
-                endpoint.source.equals("Ookla", ignoreCase = true) ||
-                    endpoint.source.equals("Speedtest", ignoreCase = true) -> {
-                    connection.setRequestProperty("Referer", "https://www.speedtest.net/")
-                    connection.setRequestProperty("Origin", "https://www.speedtest.net")
+            if (sendReferer) {
+                when {
+                    endpoint.source.equals("Fast.com", ignoreCase = true) -> {
+                        connection.setRequestProperty("Referer", "https://fast.com/")
+                        connection.setRequestProperty("Origin", "https://fast.com")
+                    }
+                    endpoint.source.equals("Ookla", ignoreCase = true) ||
+                        endpoint.source.equals("Speedtest", ignoreCase = true) -> {
+                        connection.setRequestProperty("Referer", "https://www.speedtest.net/")
+                        connection.setRequestProperty("Origin", "https://www.speedtest.net")
+                    }
                 }
             }
 
@@ -100,7 +149,6 @@ internal object KeepAliveProbe {
             val totalElapsedMs = (SystemClock.elapsedRealtime() - tStart).coerceAtLeast(1L)
             val downloadDurationMs = (SystemClock.elapsedRealtime() - firstByteTime).coerceAtLeast(1L)
             val speedMbps = if (totalRead >= 1024L && code in 200..399) {
-                // Use total elapsed time when payload is tiny, download window when larger
                 val divisorMs = if (totalRead >= 32 * 1024L) maxOf(downloadDurationMs, 15L) else totalElapsedMs
                 (totalRead * 8.0) / (divisorMs * 1000.0)
             } else {

@@ -82,26 +82,33 @@ class AsteriskApplication : Application(), SingletonImageLoader.Factory {
             currentRunMode = { stateStore.state.value.runMode },
         )
     }
-    internal val resourceFileUpdateCoordinator by lazy {
+    internal val resourceFileUpdateCoordinator: ResourceFileUpdateCoordinator by lazy {
         ResourceFileUpdateCoordinator(
             scope = appScope,
             execute = { request ->
+                val coordinator = this.resourceFileUpdateCoordinator
                 when (request) {
                     is ResourceFileUpdateRequest.BuiltIn -> resourceFileRepository.update(
                         kind = request.kind,
                         source = request.source,
                         options = request.options,
                         customResourceFiles = request.customResourceFiles,
+                        onProgress = coordinator::reportProgress,
+                        onTargetOutcome = coordinator::recordTargetOutcome,
                     )
                     is ResourceFileUpdateRequest.Custom -> resourceFileRepository.updateCustom(
                         customFile = request.file,
                         options = request.options,
                         customResourceFiles = request.customResourceFiles,
+                        onProgress = coordinator::reportProgress,
+                        onTargetOutcome = coordinator::recordTargetOutcome,
                     )
                     is ResourceFileUpdateRequest.All -> resourceFileRepository.update(
                         source = request.source,
                         options = request.options,
                         customResourceFiles = request.customResourceFiles,
+                        onProgress = coordinator::reportProgress,
+                        onTargetOutcome = coordinator::recordTargetOutcome,
                     )
                 }
             },
