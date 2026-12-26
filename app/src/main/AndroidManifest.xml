@@ -1,0 +1,292 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <!-- Only record blur backdrops on Android 13+ where RuntimeShader is available. -->
+    <uses-sdk tools:overrideLibrary="top.yukonga.miuix.kmp.blur" />
+
+    <uses-feature
+        android:name="android.hardware.camera"
+        android:required="false" />
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- Android 17+: required to reach LAN proxy nodes and to serve hotspot/LAN clients. -->
+    <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission
+        android:name="android.permission.FOREGROUND_SERVICE"
+        tools:ignore="ForegroundServicesPolicy" />
+    <uses-permission
+        android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"
+        tools:ignore="ForegroundServicesPolicy" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SYSTEM_EXEMPTED" />
+
+    <!-- Required to resolve labels and icons for the per-app proxy package list. -->
+    <uses-permission
+        android:name="android.permission.QUERY_ALL_PACKAGES"
+        tools:ignore="PackageVisibilityPolicy,QueryAllPackagesPermission" />
+
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+
+    <application
+        android:name=".AsteriskApplication"
+        android:allowBackup="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:fullBackupContent="false"
+        android:icon="@mipmap/ic_launcher"
+        android:label="@string/app_name"
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:supportsRtl="true"
+        android:theme="@style/AppTheme"
+        android:usesCleartextTraffic="true">
+        <activity
+            android:name=".MainActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout"
+            android:exported="true"
+            android:launchMode="singleTop"
+            android:theme="@style/AppTheme.Starting">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+
+                <data android:scheme="v2rayng" />
+                <data android:host="install-config" />
+                <data android:host="install-sub" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+
+                <data android:scheme="clash" />
+                <data android:host="install-config" />
+                <data android:host="install-sub" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+
+                <data android:scheme="clashmeta" />
+                <data android:host="install-config" />
+                <data android:host="install-sub" />
+            </intent-filter>
+        </activity>
+
+        <activity
+            android:name="features.proxy.server.list.ProxySelectionActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:finishOnCloseSystemDialogs="true"
+            android:launchMode="singleTask"
+            android:taskAffinity=""
+            android:theme="@style/AppTheme.ProxySelection" />
+
+        <!--
+            The launcher entry lives on an alias so it can be disabled to
+            hide the app from the launcher without breaking deep links,
+            shortcuts or the quick settings tile. See system.AndroidLauncherIcon
+            and the "Hide launcher icon" privacy setting.
+        -->
+        <activity-alias
+            android:name="app.ui.LauncherActivityAlias"
+            android:exported="true"
+            android:label="@string/app_name"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name="features.quicksettings.ProxyQuickSettingsHomeActivity"
+            android:exported="true"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE"
+            android:targetActivity="features.proxy.server.list.ProxySelectionActivity">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE_PREFERENCES" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity
+            android:name="features.qr.PortraitQrCaptureActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout"
+            android:clearTaskOnLaunch="true"
+            android:exported="false"
+            android:stateNotNeeded="true"
+            android:theme="@style/zxing_CaptureTheme"
+            android:windowSoftInputMode="stateAlwaysHidden"
+            tools:ignore="DiscouragedApi" />
+
+        <receiver
+            android:name="features.resources.runtime.AndroidResourceFileDownloadCancelReceiver"
+            android:exported="false" />
+
+        <!-- Intentionally exported for explicit broadcasts from automation apps such as Tasker.
+             A manifest permission would block those apps, so access is gated by the in-app
+             Broadcast control setting and this receiver is not exposed through an intent-filter. -->
+        <receiver
+            android:name="features.automation.BroadcastControlReceiver"
+            android:exported="true"
+            tools:ignore="ExportedReceiver" />
+
+        <!-- Starts the VPN Service after boot, or restores it after an app update, while auto
+             connect is on. Disabled by default and enabled from BootAutoConnect.setComponentEnabled,
+             so a user who never opts in pays no boot wake-up. -->
+        <receiver
+            android:name="features.boot.AutoConnectBootReceiver"
+            android:enabled="false"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+
+        <!-- Remains enabled so an update can restore an existing ROOT traffic notification
+             before any activity opens. The receiver checks the saved notification setting. -->
+        <receiver
+            android:name="features.boot.TrafficStatsRestoreReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+
+        <!-- Receives the start that the VPN Service hands back after a boot resume or an
+             always-on start; only the service sends it, by explicit component. -->
+        <receiver
+            android:name="features.boot.VpnResumeReceiver"
+            android:exported="false" />
+
+        <!--
+            Opens the main screen when the user dials *#*#260517#*#*
+            from the system dialer. The broadcast is dispatched system-wide
+            by the dialer, so it works even when the launcher entry is
+            hidden. See system.SecretCodeReceiver.
+        -->
+        <receiver
+            android:name="system.SecretCodeReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.provider.Telephony.SECRET_CODE" />
+                <action android:name="android.telephony.action.SECRET_CODE" />
+                <data
+                    android:host="260517"
+                    android:scheme="android_secret_code" />
+            </intent-filter>
+        </receiver>
+
+        <!-- Runs in the ":service" process beside the VPN Service, so showing traffic statistics
+             never keeps the UI process alive, in VPN and ROOT modes alike. -->
+        <service
+            android:name="engine.stats.ProxyTrafficStatsService"
+            android:exported="false"
+            android:process=":service"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Displays current upload and download speed and accumulated proxy traffic in an ongoing notification while the user-enabled proxy is running." />
+        </service>
+
+        <service
+            android:name="engine.keepalive.MobileKeepAliveService"
+            android:exported="false"
+            android:process=":service"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Sends lightweight periodic keep-alive pings to fast.com, speedtest.net, or a user-specified host to keep unstable mobile data connections alive without VPN." />
+        </service>
+
+        <service
+            android:name="features.quicksettings.ProxyQuickSettingsTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_qs_proxy"
+            android:label="@string/app_name"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.service.quicksettings.TOGGLEABLE_TILE"
+                android:value="true" />
+        </service>
+
+        <service
+            android:name="features.quicksettings.RootQuickSettingsOperationService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Completes a ROOT proxy operation from Quick Settings or the launcher widget, or stops the proxy from the traffic notification." />
+        </service>
+
+        <!-- ROOT events refresh the tile, launcher widget and traffic notification.
+             The VPN service also requests a widget refresh when its session ends. -->
+        <receiver
+            android:name="features.quicksettings.QuickSettingsTileRefreshReceiver"
+            android:exported="false" />
+
+        <!-- Launcher toggle: one tap starts or stops the proxy. Its transparent activity is
+             launched through a PendingIntent so the app can show the VPN consent dialog even
+             when no UI is otherwise open. -->
+        <receiver
+            android:name="features.widget.ProxyWidgetProvider"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/proxy_widget_provider" />
+        </receiver>
+
+        <activity
+            android:name="features.widget.ProxyWidgetToggleActivity"
+            android:autoRemoveFromRecents="true"
+            android:configChanges="orientation|screenSize|keyboardHidden|uiMode"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:taskAffinity=""
+            android:theme="@style/AppTheme.WidgetToggle" />
+
+        <!-- systemExempted is the documented type for a VPN app configured in the system VPN
+             settings. Lint's ForegroundServicePermission check only models the exact-alarm
+             criterion, so the documented VPN criterion is suppressed here instead of adding an
+             alarm permission this app never uses.
+             The service and its core run in the ":service" process so the app process stays
+             reclaimable; keep the name in sync with AsteriskVpnService.ServiceProcessSuffix. -->
+        <service
+            android:name="engine.vpn.AsteriskVpnService"
+            android:exported="false"
+            android:foregroundServiceType="systemExempted"
+            android:permission="android.permission.BIND_VPN_SERVICE"
+            android:process=":service"
+            tools:ignore="ForegroundServicePermission,VpnServicePolicy">
+            <intent-filter>
+                <action android:name="android.net.VpnService" />
+            </intent-filter>
+            <!-- Lets the system start this service at boot and after an app update. -->
+            <meta-data
+                android:name="android.net.VpnService.SUPPORTS_ALWAYS_ON"
+                android:value="true" />
+        </service>
+        <service
+            android:name="androidx.work.impl.foreground.SystemForegroundService"
+            android:foregroundServiceType="dataSync"
+            tools:node="merge" />
+    </application>
+
+</manifest>

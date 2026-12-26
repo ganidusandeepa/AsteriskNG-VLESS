@@ -1,0 +1,1797 @@
+// Copyright 2026, AsteriskNG contributors
+// SPDX-License-Identifier: GPL-3.0
+
+use rustls::{ClientConfig, ClientConnection, RootCertStore, StreamOwned};
+use std::collections::VecDeque;
+use std::env;
+use std::ffi::CString;
+use std::fs::{self, File};
+use std::io::{self, Read, Write};
+use std::net::{IpAddr, SocketAddr, TcpStream, ToSocketAddrs};
+use std::os::unix::io::AsRawFd;
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::thread;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+const BROWSER_UA: &str = "Mozilla/5.0 (Linux; Android 14; SM-G981B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36";
+const OOKLA_JSON_API: &str = "https://www.speedtest.net/api/js/servers?engine=js&limit=8";
+const OOKLA_XML_API: &str = "https://www.speedtest.net/speedtest-servers-static.php";
+const FAST_COM_API: &str =
+    "https://api.fast.com/netflix/speedtest/v2?https=true&token=YXNkZmFzZGxmbnNkYWZoYXNkZmhrYWxm&urlCount=3";
+const RESOLVE_TTL_SECS: u64 = 600;
+const MAX_RECENT_LOGS: usize = 4;
+const MAX_LOG_LEN: usize = 120;
+const MAX_REDIRECTS: usize = 4;
+const MAX_HEADER_BYTES: usize = 32 * 1024;
+const MAX_TEXT_BODY_BYTES: usize = 512 * 1024;
+
+const ANDROID_FWMARK_PROTECTED_FROM_VPN: libc::c_int = 0x0002_0000;
+const MAX_CONNECT_CANDIDATES: usize = 3;
+const MAX_ADDRS_PER_CANDIDATE: usize = 2;
+
+static STOP_FLAG: AtomicBool = AtomicBool::new(false);
+
+extern "C" fn handle_signal(_sig: libc::c_int) {
+    STOP_FLAG.store(true, Ordering::SeqCst);
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct CellCandidate {
+    name: String,
+    has_ipv4: bool,
+    has_global_ipv6: bool,
+    is_default_route: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Config {
+    enabled: bool,
+    mode: u8, // 0=AutoBest, 1=SpeedtestBest, 2=FastCom, 3=Custom
+    pulse_bytes: usize,
+    custom_target: String,
+    interval_sec: u64,
+    cellular_only: bool,
+    screen_off_backoff: bool,
+    screen_interactive: bool,
+    pulse_nonce: u64,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            mode: 0,
+            pulse_bytes: 64 * 1024,
+            custom_target: String::new(),
+            interval_sec: 15,
+            cellular_only: true,
+            screen_off_backoff: true,
+            screen_interactive: true,
+            pulse_nonce: 0,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Endpoint {
+    url: String,
+    display_host: String,
+    source: &'static str,
+}
+
+#[derive(Clone, Debug)]
+struct ParsedUrl {
+    scheme: String,
+    host: String,
+    port: u16,
+    path_and_query: String,
+}
+
+#[derive(Clone, Debug)]
+struct HttpResult {
+    status_code: u16,
+    location: Option<String>,
+    body: Vec<u8>,
+    ttfb_ms: u64,
+    total_ms: u64,
+}
+
+#[derive(Clone, Debug)]
+struct StatusSnapshot {
+    running: bool,
+    active_host: String,
+    active_url: String,
+    latency_ms: i64,
+    speed_mbps: f64,
+    bytes: u64,
+    http_code: u16,
+    method: String,
+    network: String,
+    waiting_cellular: bool,
+    iface: String,
+    ping_count: u64,
+    last_success_ms: u64,
+    error: String,
+    recent_log: VecDeque<String>,
+}
+
+impl StatusSnapshot {
+    fn new() -> Self {
+        Self {
+            running: true,
+            active_host: String::new(),
+            active_url: String::new(),
+            latency_ms: -1,
+            speed_mbps: -1.0,
+            bytes: 0,
+            http_code: 0,
+            method: String::from("Rust Daemon"),
+            network: String::from("Starting"),
+            waiting_cellular: false,
+            iface: String::new(),
+            ping_count: 0,
+            last_success_ms: 0,
+            error: String::new(),
+            recent_log: VecDeque::with_capacity(MAX_RECENT_LOGS),
+        }
+    }
+
+    fn push_log(&mut self, msg: String) {
+        let clipped: String = msg.chars().take(MAX_LOG_LEN).collect();
+        if self.recent_log.len() >= MAX_RECENT_LOGS {
+            self.recent_log.pop_front();
+        }
+        self.recent_log.push_back(clipped);
+    }
+
+    fn to_json(&self) -> String {
+        let pid = std::process::id();
+        let joined_log = self
+            .recent_log
+            .iter()
+            .cloned()
+            .collect::<Vec<_>>()
+            .join("\n");
+        let speed_str = if self.speed_mbps > 0.0 {
+            format!("{:.2}", self.speed_mbps)
+        } else {
+            String::from("-1.0")
+        };
+        format!(
+            "{{\"running\":{},\"host\":\"{}\",\"url\":\"{}\",\"latency_ms\":{},\"speed_mbps\":{},\"bytes\":{},\"http_code\":{},\"method\":\"{}\",\"network\":\"{}\",\"waiting_cellular\":{},\"iface\":\"{}\",\"ping_count\":{},\"last_success_ms\":{},\"error\":\"{}\",\"recent_log\":\"{}\",\"pid\":{}}}",
+            self.running,
+            json_escape(&self.active_host),
+            json_escape(&self.active_url),
+            self.latency_ms,
+            speed_str,
+            self.bytes,
+            self.http_code,
+            json_escape(&self.method),
+            json_escape(&self.network),
+            self.waiting_cellular,
+            json_escape(&self.iface),
+            self.ping_count,
+            self.last_success_ms,
+            json_escape(&self.error),
+            json_escape(&joined_log),
+            pid
+        )
+    }
+}
+
+fn json_escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => {}
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+fn epoch_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+fn epoch_nanos() -> u128 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0)
+}
+
+fn parse_config_str(content: &str) -> Config {
+    let mut cfg = Config::default();
+    for line in content.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let Some((k, v)) = trimmed.split_once('=') else {
+            continue;
+        };
+        let key = k.trim();
+        let val = v.trim();
+        match key {
+            "enabled" => cfg.enabled = val == "1" || val.eq_ignore_ascii_case("true"),
+            "mode" => {
+                if let Ok(m) = val.parse::<u8>() {
+                    cfg.mode = m.min(3);
+                }
+            }
+            "pulse_bytes" => {
+                if let Ok(b) = val.parse::<usize>() {
+                    cfg.pulse_bytes = b.clamp(256, 512 * 1024);
+                }
+            }
+            "custom_target" => cfg.custom_target = val.to_string(),
+            "interval_sec" => {
+                if let Ok(s) = val.parse::<u64>() {
+                    cfg.interval_sec = s.clamp(3, 600);
+                }
+            }
+            "cellular_only" => cfg.cellular_only = val == "1" || val.eq_ignore_ascii_case("true"),
+            "screen_off_backoff" => {
+                cfg.screen_off_backoff = val == "1" || val.eq_ignore_ascii_case("true")
+            }
+            "screen_interactive" => {
+                cfg.screen_interactive = val == "1" || val.eq_ignore_ascii_case("true")
+            }
+            "pulse_nonce" => {
+                if let Ok(n) = val.parse::<u64>() {
+                    cfg.pulse_nonce = n;
+                }
+            }
+            _ => {}
+        }
+    }
+    cfg
+}
+
+fn load_config(path: &str) -> Option<Config> {
+    let content = fs::read_to_string(path).ok()?;
+    Some(parse_config_str(&content))
+}
+
+fn write_atomic(path: &str, content: &str) {
+    if path.is_empty() {
+        return;
+    }
+    let tmp = format!("{}.tmp", path);
+    if let Some(parent) = Path::new(path).parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    if let Ok(mut f) = File::create(&tmp) {
+        if f.write_all(content.as_bytes()).is_ok() {
+            let _ = f.flush();
+            if let Ok(c_tmp) = CString::new(tmp.as_str()) {
+                unsafe {
+                    libc::chmod(c_tmp.as_ptr(), 0o644);
+                }
+            }
+            let _ = fs::rename(&tmp, path);
+        }
+    }
+}
+
+fn parse_url(raw: &str) -> Option<ParsedUrl> {
+    let trimmed = raw.trim();
+    let (scheme, rest) = if let Some(r) = trimmed.strip_prefix("https://") {
+        ("https", r)
+    } else if let Some(r) = trimmed.strip_prefix("http://") {
+        ("http", r)
+    } else if trimmed.len() >= 8 && trimmed[..8].eq_ignore_ascii_case("https://") {
+        ("https", &trimmed[8..])
+    } else if trimmed.len() >= 7 && trimmed[..7].eq_ignore_ascii_case("http://") {
+        ("http", &trimmed[7..])
+    } else {
+        return None;
+    };
+
+    let (authority, path_and_query) = match rest.find('/') {
+        Some(idx) => (&rest[..idx], &rest[idx..]),
+        None => (rest, "/"),
+    };
+    let authority = authority.split('?').next()?.split('#').next()?;
+    let authority = authority.rsplit('@').next()?;
+    if authority.is_empty() {
+        return None;
+    }
+
+    let default_port = if scheme == "https" { 443 } else { 80 };
+    let (host, port) = if authority.starts_with('[') {
+        let close = authority.find(']')?;
+        let h = &authority[1..close];
+        let after = &authority[close + 1..];
+        let p = if let Some(ps) = after.strip_prefix(':') {
+            ps.parse::<u16>().ok()?
+        } else {
+            default_port
+        };
+        (h.to_string(), p)
+    } else if let Some((h, ps)) = authority.rsplit_once(':') {
+        if ps.chars().all(|c| c.is_ascii_digit()) && !ps.is_empty() {
+            (h.to_string(), ps.parse::<u16>().ok()?)
+        } else {
+            (authority.to_string(), default_port)
+        }
+    } else {
+        (authority.to_string(), default_port)
+    };
+
+    if host.is_empty() || host.contains(char::is_whitespace) {
+        return None;
+    }
+
+    Some(ParsedUrl {
+        scheme: scheme.to_string(),
+        host,
+        port,
+        path_and_query: path_and_query.to_string(),
+    })
+}
+
+fn append_cache_buster(url: &str, nonce: u128) -> String {
+    if url.contains('?') {
+        format!("{}&r={}", url, nonce)
+    } else {
+        format!("{}?r={}", url, nonce)
+    }
+}
+
+fn host_header(parsed: &ParsedUrl) -> String {
+    let is_default = (parsed.scheme == "https" && parsed.port == 443)
+        || (parsed.scheme == "http" && parsed.port == 80);
+    if is_default {
+        parsed.host.clone()
+    } else {
+        format!("{}:{}", parsed.host, parsed.port)
+    }
+}
+
+fn is_cellular_iface_name(name: &str) -> bool {
+    name.starts_with("v4-rmnet")
+        || name.starts_with("rmnet_data")
+        || name.starts_with("rmnet")
+        || name.starts_with("ccmni")
+        || name.starts_with("pdp_ip")
+        || name.starts_with("wwan")
+}
+
+fn is_usable_ipv4(octets: [u8; 4]) -> bool {
+    // Reject unspecified, loopback, and link-local (169.254.x.x).
+    octets[0] != 0 && octets[0] != 127 && !(octets[0] == 169 && octets[1] == 254)
+}
+
+fn is_global_ipv6(octets: [u8; 16]) -> bool {
+    // Reject ::, ::1, and link-local fe80::/10.
+    if octets.iter().all(|&b| b == 0) {
+        return false;
+    }
+    if octets[..15].iter().all(|&b| b == 0) && octets[15] == 1 {
+        return false;
+    }
+    !(octets[0] == 0xfe && (octets[1] & 0xc0) == 0x80)
+}
+
+fn parse_default_route_ifaces(route_table: &str) -> Vec<String> {
+    let mut result = Vec::new();
+    for line in route_table.lines().skip(1) {
+        let cols: Vec<&str> = line.split_whitespace().collect();
+        if cols.len() < 4 {
+            continue;
+        }
+        let iface = cols[0];
+        let dest = cols[1];
+        let flags = u32::from_str_radix(cols[3], 16).unwrap_or(0);
+        // RTF_UP = 0x1
+        if dest == "00000000" && (flags & 0x1) != 0 && is_cellular_iface_name(iface) {
+            if !result.iter().any(|x| x == iface) {
+                result.push(iface.to_string());
+            }
+        }
+    }
+    result
+}
+
+fn cell_candidate_rank(c: &CellCandidate) -> u8 {
+    let base = if c.name.starts_with("v4-rmnet") {
+        0
+    } else if c.name.starts_with("rmnet_data") {
+        1
+    } else if c.name.starts_with("rmnet") {
+        2
+    } else if c.name.starts_with("ccmni") {
+        3
+    } else {
+        4
+    };
+    let route_bonus = if c.is_default_route { 0 } else { 20 };
+    let family_bonus = if c.has_ipv4 { 0 } else { 10 };
+    route_bonus + family_bonus + base
+}
+
+fn detect_cellular_candidates() -> (Vec<CellCandidate>, bool) {
+    let mut wifi_up = false;
+    let default_routes = fs::read_to_string("/proc/net/route")
+        .map(|s| parse_default_route_ifaces(&s))
+        .unwrap_or_default();
+
+    let (ipv4_ifaces, ipv6_ifaces) = collect_active_global_ifaces();
+    let entries = match fs::read_dir("/sys/class/net") {
+        Ok(e) => e,
+        Err(_) => return (Vec::new(), false),
+    };
+
+    let mut candidates = Vec::new();
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        let has_ipv4 = ipv4_ifaces.iter().any(|n| n == &name);
+        let has_global_ipv6 = ipv6_ifaces.iter().any(|n| n == &name);
+        if !has_ipv4 && !has_global_ipv6 {
+            continue;
+        }
+        let oper = fs::read_to_string(format!("/sys/class/net/{}/operstate", name))
+            .unwrap_or_default()
+            .trim()
+            .to_lowercase();
+        if oper == "down" {
+            continue;
+        }
+
+        if name.starts_with("wlan") {
+            wifi_up = true;
+            continue;
+        }
+        if !is_cellular_iface_name(&name) {
+            continue;
+        }
+        candidates.push(CellCandidate {
+            is_default_route: default_routes.iter().any(|r| r == &name),
+            name,
+            has_ipv4,
+            has_global_ipv6,
+        });
+    }
+
+    candidates.sort_by(|a, b| {
+        cell_candidate_rank(a)
+            .cmp(&cell_candidate_rank(b))
+            .then_with(|| a.name.cmp(&b.name))
+    });
+    (candidates, wifi_up)
+}
+
+fn collect_active_global_ifaces() -> (Vec<String>, Vec<String>) {
+    let mut ipv4_ifaces = Vec::new();
+    let mut ipv6_ifaces = Vec::new();
+    unsafe {
+        let mut ifap: *mut libc::ifaddrs = std::ptr::null_mut();
+        if libc::getifaddrs(&mut ifap) == 0 && !ifap.is_null() {
+            let mut cur = ifap;
+            while !cur.is_null() {
+                let ifa = &*cur;
+                if !ifa.ifa_name.is_null()
+                    && !ifa.ifa_addr.is_null()
+                    && (ifa.ifa_flags & (libc::IFF_UP as u32)) != 0
+                    && (ifa.ifa_flags & (libc::IFF_LOOPBACK as u32)) == 0
+                {
+                    let cstr = std::ffi::CStr::from_ptr(ifa.ifa_name);
+                    if let Ok(name) = cstr.to_str() {
+                        let sa_family = (*ifa.ifa_addr).sa_family as i32;
+                        if sa_family == libc::AF_INET {
+                            let sin = &*(ifa.ifa_addr as *const libc::sockaddr_in);
+                            let octets = sin.sin_addr.s_addr.to_ne_bytes();
+                            if is_usable_ipv4(octets)
+                                && !ipv4_ifaces.iter().any(|x: &String| x == name)
+                            {
+                                ipv4_ifaces.push(name.to_string());
+                            }
+                        } else if sa_family == libc::AF_INET6 {
+                            let sin6 = &*(ifa.ifa_addr as *const libc::sockaddr_in6);
+                            if is_global_ipv6(sin6.sin6_addr.s6_addr)
+                                && !ipv6_ifaces.iter().any(|x: &String| x == name)
+                            {
+                                ipv6_ifaces.push(name.to_string());
+                            }
+                        }
+                    }
+                }
+                cur = ifa.ifa_next;
+            }
+            libc::freeifaddrs(ifap);
+        }
+    }
+    (ipv4_ifaces, ipv6_ifaces)
+}
+
+fn resolve_target_addrs(host: &str, port: u16) -> io::Result<Vec<SocketAddr>> {
+    if let Ok(ip) = host.parse::<IpAddr>() {
+        return Ok(vec![SocketAddr::new(ip, port)]);
+    }
+    let addrs = (host, port)
+        .to_socket_addrs()
+        .map_err(|e| io::Error::new(e.kind(), format!("DNS error ({}): {}", host, e)))?;
+    let mut unique = Vec::new();
+    for addr in addrs {
+        if !unique.contains(&addr) {
+            unique.push(addr);
+        }
+    }
+    if unique.is_empty() {
+        return Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            format!("DNS empty ({})", host),
+        ));
+    }
+    Ok(unique)
+}
+
+fn pick_addrs_for_family(addrs: &[SocketAddr], prefer_ipv4: bool) -> Vec<SocketAddr> {
+    let mut ordered: Vec<SocketAddr> = addrs
+        .iter()
+        .copied()
+        .filter(|a| a.is_ipv4() == prefer_ipv4)
+        .collect();
+    ordered.extend(
+        addrs
+            .iter()
+            .copied()
+            .filter(|a| a.is_ipv4() != prefer_ipv4),
+    );
+    ordered.truncate(MAX_ADDRS_PER_CANDIDATE);
+    ordered
+}
+
+fn connect_single_tcp(
+    addr: SocketAddr,
+    bind_iface: Option<&str>,
+    protect_from_vpn: bool,
+    timeout: Duration,
+) -> io::Result<TcpStream> {
+    let domain = match addr {
+        SocketAddr::V4(_) => libc::AF_INET,
+        SocketAddr::V6(_) => libc::AF_INET6,
+    };
+
+    let fd = unsafe { libc::socket(domain, libc::SOCK_STREAM, 0) };
+    if fd < 0 {
+        return Err(io::Error::last_os_error());
+    }
+
+    let setup = || -> io::Result<()> {
+        if let Some(iface) = bind_iface {
+            if !iface.is_empty() {
+                let c_iface = CString::new(iface)
+                    .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "bad iface"))?;
+                let rc = unsafe {
+                    libc::setsockopt(
+                        fd,
+                        libc::SOL_SOCKET,
+                        libc::SO_BINDTODEVICE,
+                        c_iface.as_ptr() as *const libc::c_void,
+                        (iface.len() + 1) as libc::socklen_t,
+                    )
+                };
+                if rc != 0 {
+                    let err = io::Error::last_os_error();
+                    if err.raw_os_error() != Some(libc::EPERM) {
+                        return Err(err);
+                    }
+                }
+            }
+        }
+
+        if protect_from_vpn {
+            let mark = ANDROID_FWMARK_PROTECTED_FROM_VPN;
+            let rc = unsafe {
+                libc::setsockopt(
+                    fd,
+                    libc::SOL_SOCKET,
+                    libc::SO_MARK,
+                    &mark as *const _ as *const libc::c_void,
+                    std::mem::size_of::<libc::c_int>() as libc::socklen_t,
+                )
+            };
+            if rc != 0 {
+                let err = io::Error::last_os_error();
+                if err.raw_os_error() != Some(libc::EPERM) {
+                    return Err(err);
+                }
+            }
+        }
+
+        // Non-blocking connect with poll() timeout
+        let flags = unsafe { libc::fcntl(fd, libc::F_GETFL, 0) };
+        if flags >= 0 {
+            unsafe {
+                libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK);
+            }
+        }
+
+        let rc = match addr {
+            SocketAddr::V4(v4) => {
+                let sin = libc::sockaddr_in {
+                    sin_family: libc::AF_INET as libc::sa_family_t,
+                    sin_port: v4.port().to_be(),
+                    sin_addr: libc::in_addr {
+                        s_addr: u32::from_ne_bytes(v4.ip().octets()),
+                    },
+                    sin_zero: [0; 8],
+                };
+                unsafe {
+                    libc::connect(
+                        fd,
+                        &sin as *const libc::sockaddr_in as *const libc::sockaddr,
+                        std::mem::size_of::<libc::sockaddr_in>() as libc::socklen_t,
+                    )
+                }
+            }
+            SocketAddr::V6(v6) => {
+                let sin6 = libc::sockaddr_in6 {
+                    sin6_family: libc::AF_INET6 as libc::sa_family_t,
+                    sin6_port: v6.port().to_be(),
+                    sin6_flowinfo: v6.flowinfo(),
+                    sin6_addr: libc::in6_addr {
+                        s6_addr: v6.ip().octets(),
+                    },
+                    sin6_scope_id: v6.scope_id(),
+                };
+                unsafe {
+                    libc::connect(
+                        fd,
+                        &sin6 as *const libc::sockaddr_in6 as *const libc::sockaddr,
+                        std::mem::size_of::<libc::sockaddr_in6>() as libc::socklen_t,
+                    )
+                }
+            }
+        };
+
+        if rc != 0 {
+            let err = io::Error::last_os_error();
+            if err.raw_os_error() != Some(libc::EINPROGRESS) {
+                return Err(err);
+            }
+            let mut pfd = libc::pollfd {
+                fd,
+                events: libc::POLLOUT,
+                revents: 0,
+            };
+            let prc = unsafe { libc::poll(&mut pfd, 1, timeout.as_millis() as libc::c_int) };
+            if prc == 0 {
+                return Err(io::Error::new(io::ErrorKind::TimedOut, "connect timeout"));
+            } else if prc < 0 {
+                return Err(io::Error::last_os_error());
+            }
+            let mut so_err: libc::c_int = 0;
+            let mut len = std::mem::size_of::<libc::c_int>() as libc::socklen_t;
+            let grc = unsafe {
+                libc::getsockopt(
+                    fd,
+                    libc::SOL_SOCKET,
+                    libc::SO_ERROR,
+                    &mut so_err as *mut _ as *mut libc::c_void,
+                    &mut len,
+                )
+            };
+            if grc != 0 {
+                return Err(io::Error::last_os_error());
+            }
+            if so_err != 0 {
+                return Err(io::Error::from_raw_os_error(so_err));
+            }
+        }
+
+        if flags >= 0 {
+            unsafe {
+                libc::fcntl(fd, libc::F_SETFL, flags & !libc::O_NONBLOCK);
+            }
+        }
+
+        let one: libc::c_int = 1;
+        unsafe {
+            libc::setsockopt(
+                fd,
+                libc::IPPROTO_TCP,
+                libc::TCP_NODELAY,
+                &one as *const _ as *const libc::c_void,
+                std::mem::size_of::<libc::c_int>() as libc::socklen_t,
+            );
+        }
+
+        Ok(())
+    };
+
+    if let Err(e) = setup() {
+        unsafe {
+            libc::close(fd);
+        }
+        return Err(e);
+    }
+
+    let stream = unsafe {
+        use std::os::unix::io::FromRawFd;
+        TcpStream::from_raw_fd(fd)
+    };
+    let _ = stream.set_read_timeout(Some(timeout));
+    let _ = stream.set_write_timeout(Some(timeout));
+    let _ = stream.as_raw_fd();
+    Ok(stream)
+}
+
+fn connect_tcp_with_fallback(
+    host: &str,
+    port: u16,
+    candidates: &[CellCandidate],
+    timeout: Duration,
+) -> io::Result<(TcpStream, String)> {
+    let addrs = resolve_target_addrs(host, port)?;
+    let per_try_timeout = timeout.min(Duration::from_secs(4));
+    let mut last_err: Option<io::Error> = None;
+
+    for cand in candidates.iter().take(MAX_CONNECT_CANDIDATES) {
+        for addr in pick_addrs_for_family(&addrs, cand.has_ipv4) {
+            match connect_single_tcp(addr, Some(&cand.name), true, per_try_timeout) {
+                Ok(stream) => {
+                    let _ = stream.set_read_timeout(Some(timeout));
+                    let _ = stream.set_write_timeout(Some(timeout));
+                    return Ok((stream, cand.name.clone()));
+                }
+                Err(e) => {
+                    last_err = Some(io::Error::new(
+                        e.kind(),
+                        format!("{} [{}]", e, cand.name),
+                    ));
+                }
+            }
+        }
+    }
+
+    // Final fallback: unbound default route (covers 464XLAT/carrier routing quirks and active TPROXY bypass).
+    for addr in pick_addrs_for_family(&addrs, true) {
+        match connect_single_tcp(addr, None, false, timeout) {
+            Ok(stream) => return Ok((stream, String::from("default"))),
+            Err(e) => {
+                last_err = Some(io::Error::new(e.kind(), format!("{} [default]", e)));
+            }
+        }
+    }
+
+    Err(last_err.unwrap_or_else(|| io::Error::new(io::ErrorKind::TimedOut, "connect failed")))
+}
+
+fn build_tls_config() -> Arc<ClientConfig> {
+    let mut root_store = RootCertStore::empty();
+    root_store.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let config = ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .expect("default TLS protocol versions")
+        .with_root_certificates(root_store)
+        .with_no_client_auth();
+    Arc::new(config)
+}
+
+fn http_get(
+    url: &str,
+    tls_config: &Arc<ClientConfig>,
+    candidates: &[CellCandidate],
+    referer: &str,
+    accept: &str,
+    range_bytes: Option<usize>,
+    max_body_bytes: usize,
+    timeout: Duration,
+) -> io::Result<(HttpResult, String)> {
+    let mut current_url = url.to_string();
+    let started = Instant::now();
+
+    for _ in 0..=MAX_REDIRECTS {
+        let parsed = parse_url(&current_url)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "invalid URL"))?;
+        let origin = referer.trim_end_matches('/');
+        let mut req = format!(
+            "GET {} HTTP/1.1\r\nHost: {}\r\nUser-Agent: {}\r\nAccept: {}\r\nConnection: close\r\nCache-Control: no-cache, no-store\r\nPragma: no-cache\r\n",
+            parsed.path_and_query,
+            host_header(&parsed),
+            BROWSER_UA,
+            accept
+        );
+        if !referer.is_empty() {
+            req.push_str(&format!("Referer: {}\r\nOrigin: {}\r\n", referer, origin));
+        }
+        if let Some(n) = range_bytes {
+            if n > 0 {
+                req.push_str(&format!("Range: bytes=0-{}\r\n", n - 1));
+            }
+        }
+        req.push_str("\r\n");
+
+        let (tcp, used_iface) =
+            connect_tcp_with_fallback(&parsed.host, parsed.port, candidates, timeout)?;
+        let res = if parsed.scheme == "https" {
+            let server_name = rustls::pki_types::ServerName::try_from(parsed.host.clone())
+                .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "bad SNI host"))?;
+            let conn = ClientConnection::new(Arc::clone(tls_config), server_name)
+                .map_err(|e| io::Error::new(io::ErrorKind::Other, format!("TLS: {}", e)))?;
+            let mut stream = StreamOwned::new(conn, tcp);
+            perform_http_exchange(&mut stream, req.as_bytes(), max_body_bytes, started)?
+        } else {
+            let mut stream = tcp;
+            perform_http_exchange(&mut stream, req.as_bytes(), max_body_bytes, started)?
+        };
+
+        if matches!(res.status_code, 301 | 302 | 303 | 307 | 308) {
+            if let Some(loc) = res.location.as_deref() {
+                let next_url = if loc.starts_with("http://") || loc.starts_with("https://") {
+                    loc.to_string()
+                } else if loc.starts_with('/') {
+                    format!("{}://{}{}", parsed.scheme, host_header(&parsed), loc)
+                } else {
+                    return Ok((res, used_iface));
+                };
+                current_url = next_url;
+                continue;
+            }
+        }
+        return Ok((res, used_iface));
+    }
+
+    Err(io::Error::new(io::ErrorKind::Other, "too many redirects"))
+}
+
+fn perform_http_exchange<S: Read + Write>(
+    stream: &mut S,
+    request: &[u8],
+    max_body_bytes: usize,
+    started: Instant,
+) -> io::Result<HttpResult> {
+    stream.write_all(request)?;
+    stream.flush()?;
+
+    let mut raw = Vec::with_capacity(4096);
+    let mut buf = [0u8; 8192];
+    let mut ttfb_ms: Option<u64> = None;
+
+    let header_end = loop {
+        match stream.read(&mut buf) {
+            Ok(0) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::UnexpectedEof,
+                    "empty HTTP response",
+                ));
+            }
+            Ok(n) => {
+                if ttfb_ms.is_none() {
+                    ttfb_ms = Some(started.elapsed().as_millis().max(1) as u64);
+                }
+                raw.extend_from_slice(&buf[..n]);
+                if let Some(pos) = find_header_end(&raw) {
+                    break pos;
+                }
+                if raw.len() > MAX_HEADER_BYTES {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "HTTP headers too large",
+                    ));
+                }
+            }
+            Err(e) => return Err(e),
+        }
+    };
+
+    let header_str = String::from_utf8_lossy(&raw[..header_end]);
+    let mut lines = header_str.split("\r\n");
+    let status_line = lines.next().unwrap_or("");
+    let status_code = status_line
+        .split_whitespace()
+        .nth(1)
+        .and_then(|s| s.parse::<u16>().ok())
+        .unwrap_or(0);
+
+    let mut is_chunked = false;
+    let mut location: Option<String> = None;
+    let mut content_length: Option<usize> = None;
+    for line in lines {
+        if let Some((k, v)) = line.split_once(':') {
+            let kl = k.trim().to_ascii_lowercase();
+            let vt = v.trim();
+            match kl.as_str() {
+                "transfer-encoding" => {
+                    if vt.to_ascii_lowercase().contains("chunked") {
+                        is_chunked = true;
+                    }
+                }
+                "location" => location = Some(vt.to_string()),
+                "content-length" => content_length = vt.parse::<usize>().ok(),
+                _ => {}
+            }
+        }
+    }
+
+    let body_start = header_end + 4;
+    let mut body_raw = raw[body_start..].to_vec();
+    let read_target = match content_length {
+        Some(cl) => cl.min(max_body_bytes),
+        None => max_body_bytes,
+    };
+
+    if matches!(status_code, 200..=299) && body_raw.len() < read_target {
+        while body_raw.len() < read_target {
+            if STOP_FLAG.load(Ordering::SeqCst) {
+                break;
+            }
+            let remaining = read_target - body_raw.len();
+            let to_read = buf.len().min(remaining);
+            match stream.read(&mut buf[..to_read]) {
+                Ok(0) => break,
+                Ok(n) => body_raw.extend_from_slice(&buf[..n]),
+                Err(ref e)
+                    if e.kind() == io::ErrorKind::WouldBlock
+                        || e.kind() == io::ErrorKind::TimedOut =>
+                {
+                    break;
+                }
+                Err(_) => break,
+            }
+        }
+    }
+
+    let body = if is_chunked {
+        decode_chunked(&body_raw)
+    } else {
+        body_raw
+    };
+
+    Ok(HttpResult {
+        status_code,
+        location,
+        body,
+        ttfb_ms: ttfb_ms.unwrap_or(1),
+        total_ms: started.elapsed().as_millis().max(1) as u64,
+    })
+}
+
+fn find_header_end(buf: &[u8]) -> Option<usize> {
+    buf.windows(4).position(|w| w == b"\r\n\r\n")
+}
+
+fn decode_chunked(input: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(input.len());
+    let mut pos = 0usize;
+    while pos < input.len() {
+        let Some(rel_end) = input[pos..].windows(2).position(|w| w == b"\r\n") else {
+            break;
+        };
+        let size_line = String::from_utf8_lossy(&input[pos..pos + rel_end]);
+        let hex = size_line.split(';').next().unwrap_or("").trim();
+        let Ok(chunk_len) = usize::from_str_radix(hex, 16) else {
+            break;
+        };
+        if chunk_len == 0 {
+            break;
+        }
+        pos += rel_end + 2;
+        let end = (pos + chunk_len).min(input.len());
+        out.extend_from_slice(&input[pos..end]);
+        pos = end;
+        if input.get(pos..pos + 2) == Some(b"\r\n") {
+            pos += 2;
+        }
+    }
+    out
+}
+
+fn extract_json_string(obj: &str, key: &str) -> Option<String> {
+    let needle = format!("\"{}\"", key);
+    let mut idx = obj.find(&needle)? + needle.len();
+    let bytes = obj.as_bytes();
+    while idx < bytes.len() && bytes[idx].is_ascii_whitespace() {
+        idx += 1;
+    }
+    if bytes.get(idx) != Some(&b':') {
+        return None;
+    }
+    idx += 1;
+    while idx < bytes.len() && bytes[idx].is_ascii_whitespace() {
+        idx += 1;
+    }
+    if bytes.get(idx) != Some(&b'"') {
+        return None;
+    }
+    idx += 1;
+    let start = idx;
+    while idx < bytes.len() {
+        if bytes[idx] == b'"' && bytes[idx.saturating_sub(1)] != b'\\' {
+            let val = &obj[start..idx];
+            return Some(val.replace("\\/", "/"));
+        }
+        idx += 1;
+    }
+    None
+}
+
+fn extract_json_https_functional(obj: &str) -> bool {
+    let needle = "\"https_functional\"";
+    let Some(pos) = obj.find(needle) else {
+        return false;
+    };
+    let rest = obj[pos + needle.len()..].trim_start();
+    let Some(rest) = rest.strip_prefix(':') else {
+        return false;
+    };
+    let rest = rest.trim_start();
+    rest.starts_with("1") || rest.starts_with("\"1\"")
+}
+
+fn extract_speedtest_endpoints_from_json(json: &str, pulse_bytes: usize) -> Vec<Endpoint> {
+    let mut out = Vec::new();
+    let mut start = 0usize;
+    while let Some(rel_open) = json[start..].find('{') {
+        let open = start + rel_open;
+        let Some(rel_close) = json[open..].find('}') else {
+            break;
+        };
+        let close = open + rel_close + 1;
+        let obj = &json[open..close];
+        start = close;
+
+        let host_port = extract_json_string(obj, "host").or_else(|| {
+            extract_json_string(obj, "url").and_then(|u| {
+                parse_url(&u).map(|p| {
+                    if p.port == 80 || p.port == 443 {
+                        p.host
+                    } else {
+                        format!("{}:{}", p.host, p.port)
+                    }
+                })
+            })
+        });
+        let Some(hp) = host_port else { continue };
+        if hp.is_empty() || out.iter().any(|e: &Endpoint| e.display_host.eq_ignore_ascii_case(&hp)) {
+            continue;
+        }
+        let scheme = if extract_json_https_functional(obj) {
+            "https"
+        } else {
+            "http"
+        };
+        let url = if pulse_bytes <= 1024 {
+            format!("{}://{}/speedtest/latency.txt", scheme, hp)
+        } else {
+            format!("{}://{}/download?size={}", scheme, hp, pulse_bytes)
+        };
+        out.push(Endpoint {
+            url,
+            display_host: hp,
+            source: "Ookla",
+        });
+    }
+    out
+}
+
+fn extract_speedtest_endpoints_from_xml(xml: &str, pulse_bytes: usize) -> Vec<Endpoint> {
+    let mut out = Vec::new();
+    let mut start = 0usize;
+    let needle = "host=\"";
+    while let Some(rel) = xml[start..].find(needle) {
+        let val_start = start + rel + needle.len();
+        let Some(rel_end) = xml[val_start..].find('"') else {
+            break;
+        };
+        let hp = xml[val_start..val_start + rel_end].trim().to_string();
+        start = val_start + rel_end + 1;
+        if hp.is_empty() || out.iter().any(|e: &Endpoint| e.display_host.eq_ignore_ascii_case(&hp)) {
+            continue;
+        }
+        let url = if pulse_bytes <= 1024 {
+            format!("http://{}/speedtest/latency.txt", hp)
+        } else {
+            format!("http://{}/download?size={}", hp, pulse_bytes)
+        };
+        out.push(Endpoint {
+            url,
+            display_host: hp,
+            source: "Ookla",
+        });
+    }
+    out
+}
+
+fn extract_fast_endpoints_from_json(json: &str) -> Vec<Endpoint> {
+    let mut out = Vec::new();
+    let mut start = 0usize;
+    let needle = "\"url\"";
+    while let Some(rel) = json[start..].find(needle) {
+        let pos = start + rel;
+        start = pos + needle.len();
+        let Some(url) = extract_json_string(&json[pos..], "url") else {
+            continue;
+        };
+        let Some(parsed) = parse_url(&url) else {
+            continue;
+        };
+        if parsed.host.contains("nflxvideo.net") || parsed.host.contains("fast.com") {
+            if !out.iter().any(|e: &Endpoint| e.url == url) {
+                out.push(Endpoint {
+                    url,
+                    display_host: parsed.host,
+                    source: "Fast.com",
+                });
+            }
+        }
+    }
+    out
+}
+
+fn fetch_text(
+    url: &str,
+    tls_config: &Arc<ClientConfig>,
+    candidates: &[CellCandidate],
+    referer: &str,
+    accept: &str,
+) -> Option<String> {
+    let (res, _) = http_get(
+        url,
+        tls_config,
+        candidates,
+        referer,
+        accept,
+        None,
+        MAX_TEXT_BODY_BYTES,
+        Duration::from_secs(5),
+    )
+    .ok()?;
+    if !(200..=299).contains(&res.status_code) {
+        return None;
+    }
+    String::from_utf8(res.body).ok()
+}
+
+fn fetch_speedtest_endpoints(
+    tls_config: &Arc<ClientConfig>,
+    candidates: &[CellCandidate],
+    pulse_bytes: usize,
+) -> Vec<Endpoint> {
+    if let Some(json) = fetch_text(
+        OOKLA_JSON_API,
+        tls_config,
+        candidates,
+        "https://www.speedtest.net/",
+        "application/json",
+    ) {
+        let list = extract_speedtest_endpoints_from_json(&json, pulse_bytes);
+        if !list.is_empty() {
+            return list;
+        }
+    }
+    if let Some(xml) = fetch_text(
+        OOKLA_XML_API,
+        tls_config,
+        candidates,
+        "https://www.speedtest.net/",
+        "application/xml,text/xml",
+    ) {
+        return extract_speedtest_endpoints_from_xml(&xml, pulse_bytes);
+    }
+    Vec::new()
+}
+
+fn fetch_fast_endpoints(
+    tls_config: &Arc<ClientConfig>,
+    candidates: &[CellCandidate],
+) -> Vec<Endpoint> {
+    if let Some(json) = fetch_text(
+        FAST_COM_API,
+        tls_config,
+        candidates,
+        "https://fast.com/",
+        "application/json",
+    ) {
+        return extract_fast_endpoints_from_json(&json);
+    }
+    Vec::new()
+}
+
+fn cloudflare_fallback(pulse_bytes: usize) -> Endpoint {
+    Endpoint {
+        url: format!(
+            "https://speed.cloudflare.com/__down?bytes={}",
+            pulse_bytes.max(1024)
+        ),
+        display_host: String::from("speed.cloudflare.com"),
+        source: "Cloudflare",
+    }
+}
+
+fn resolve_endpoints(
+    cfg: &Config,
+    tls_config: &Arc<ClientConfig>,
+    cell_candidates: &[CellCandidate],
+) -> Vec<Endpoint> {
+    let mut candidates = Vec::new();
+    match cfg.mode {
+        1 => {
+            candidates.extend(fetch_speedtest_endpoints(
+                tls_config,
+                cell_candidates,
+                cfg.pulse_bytes,
+            ));
+            candidates.push(Endpoint {
+                url: String::from("https://www.speedtest.net/"),
+                display_host: String::from("www.speedtest.net"),
+                source: "Speedtest",
+            });
+            candidates.push(cloudflare_fallback(cfg.pulse_bytes));
+        }
+        2 => {
+            candidates.extend(fetch_fast_endpoints(tls_config, cell_candidates));
+            candidates.push(Endpoint {
+                url: String::from("https://fast.com/"),
+                display_host: String::from("fast.com"),
+                source: "Fast.com",
+            });
+            candidates.push(cloudflare_fallback(cfg.pulse_bytes));
+        }
+        3 => {
+            let t = cfg.custom_target.trim();
+            if t.is_empty() {
+                candidates.extend(fetch_speedtest_endpoints(
+                    tls_config,
+                    cell_candidates,
+                    cfg.pulse_bytes,
+                ));
+                candidates.extend(fetch_fast_endpoints(tls_config, cell_candidates));
+                candidates.push(cloudflare_fallback(cfg.pulse_bytes));
+            } else if t.starts_with("http://") || t.starts_with("https://") {
+                let host = parse_url(t)
+                    .map(|p| p.host)
+                    .unwrap_or_else(|| t.to_string());
+                candidates.push(Endpoint {
+                    url: t.to_string(),
+                    display_host: host,
+                    source: "Custom",
+                });
+            } else if !t.contains('/') && t.contains("speedtest.net") {
+                candidates.extend(fetch_speedtest_endpoints(
+                    tls_config,
+                    cell_candidates,
+                    cfg.pulse_bytes,
+                ));
+                candidates.push(Endpoint {
+                    url: format!("https://{}/", t),
+                    display_host: t.to_string(),
+                    source: "Custom",
+                });
+            } else if !t.contains('/') && t.contains("ooklaserver.net") {
+                let path = if cfg.pulse_bytes <= 1024 {
+                    String::from("/speedtest/latency.txt")
+                } else {
+                    format!("/download?size={}", cfg.pulse_bytes)
+                };
+                candidates.push(Endpoint {
+                    url: format!("https://{}{}", t, path),
+                    display_host: t.to_string(),
+                    source: "Ookla",
+                });
+                candidates.push(Endpoint {
+                    url: format!("http://{}{}", t, path),
+                    display_host: t.to_string(),
+                    source: "Ookla",
+                });
+            } else if !t.contains('/') && t.contains("fast.com") {
+                candidates.extend(fetch_fast_endpoints(tls_config, cell_candidates));
+                candidates.push(Endpoint {
+                    url: String::from("https://fast.com/"),
+                    display_host: String::from("fast.com"),
+                    source: "Fast.com",
+                });
+            } else {
+                candidates.push(Endpoint {
+                    url: format!("https://{}/", t),
+                    display_host: t.to_string(),
+                    source: "Custom",
+                });
+                candidates.push(Endpoint {
+                    url: format!("http://{}/", t),
+                    display_host: t.to_string(),
+                    source: "Custom",
+                });
+            }
+        }
+        _ => {
+            candidates.extend(
+                fetch_speedtest_endpoints(tls_config, cell_candidates, cfg.pulse_bytes)
+                    .into_iter()
+                    .take(4),
+            );
+            candidates.extend(
+                fetch_fast_endpoints(tls_config, cell_candidates)
+                    .into_iter()
+                    .take(3),
+            );
+            candidates.push(Endpoint {
+                url: String::from("https://www.speedtest.net/"),
+                display_host: String::from("www.speedtest.net"),
+                source: "Speedtest",
+            });
+            candidates.push(Endpoint {
+                url: String::from("https://fast.com/"),
+                display_host: String::from("fast.com"),
+                source: "Fast.com",
+            });
+            candidates.push(cloudflare_fallback(cfg.pulse_bytes));
+        }
+    }
+
+    // Deduplicate preserving order
+    let mut unique: Vec<Endpoint> = Vec::new();
+    for ep in candidates {
+        if !unique.iter().any(|u| u.url == ep.url) {
+            unique.push(ep);
+        }
+    }
+    if unique.len() <= 1 {
+        return unique;
+    }
+
+    // Quick probe top 4 candidates to sort healthy lowest-RTT first
+    let mut scored: Vec<(u64, Endpoint)> = Vec::new();
+    let mut others: Vec<Endpoint> = Vec::new();
+    for (idx, ep) in unique.into_iter().enumerate() {
+        if idx < 4 && !STOP_FLAG.load(Ordering::SeqCst) {
+            let busted = append_cache_buster(&ep.url, epoch_nanos());
+            let referer = if ep.source == "Fast.com" {
+                "https://fast.com/"
+            } else {
+                "https://www.speedtest.net/"
+            };
+            match http_get(
+                &busted,
+                tls_config,
+                cell_candidates,
+                referer,
+                "*/*",
+                Some(4096),
+                4096,
+                Duration::from_secs(4),
+            ) {
+                Ok((r, _)) if (200..=399).contains(&r.status_code) => scored.push((r.ttfb_ms, ep)),
+                _ => others.push(ep),
+            }
+        } else {
+            others.push(ep);
+        }
+    }
+    scored.sort_by_key(|(ms, _)| *ms);
+    let mut final_list: Vec<Endpoint> = scored.into_iter().map(|(_, ep)| ep).collect();
+    final_list.extend(others);
+    final_list
+}
+
+fn execute_pulse(
+    ep: &Endpoint,
+    pulse_bytes: usize,
+    tls_config: &Arc<ClientConfig>,
+    candidates: &[CellCandidate],
+) -> Result<(u64, u64, f64, u16, String), String> {
+    let referer = if ep.source == "Fast.com" {
+        "https://fast.com/"
+    } else if ep.source == "Ookla" || ep.source == "Speedtest" {
+        "https://www.speedtest.net/"
+    } else {
+        ""
+    };
+
+    let attempt = |url: &str| -> io::Result<(HttpResult, String)> {
+        let busted = append_cache_buster(url, epoch_nanos());
+        http_get(
+            &busted,
+            tls_config,
+            candidates,
+            referer,
+            "*/*",
+            Some(pulse_bytes),
+            pulse_bytes,
+            Duration::from_secs(8),
+        )
+    };
+
+    let (res, used_iface) = match attempt(&ep.url) {
+        Ok(ok) => ok,
+        Err(err)
+            if ep.source == "Ookla"
+                && ep.url.starts_with("https://")
+                && (err.to_string().contains("TLS:") || err.kind() == io::ErrorKind::InvalidData) =>
+        {
+            let http_url = ep.url.replacen("https://", "http://", 1);
+            attempt(&http_url).map_err(|e| format!("{}", e))?
+        }
+        Err(err) => return Err(format!("{}", err)),
+    };
+
+    if !(200..=399).contains(&res.status_code) {
+        return Err(format!("HTTP {} from {}", res.status_code, ep.display_host));
+    }
+
+    let bytes = res.body.len() as u64;
+    let mbps = if bytes >= 1024 {
+        let dl_ms = res.total_ms.saturating_sub(res.ttfb_ms).max(15);
+        let div_ms = if bytes >= 32 * 1024 {
+            dl_ms
+        } else {
+            res.total_ms.max(1)
+        };
+        (bytes as f64 * 8.0) / (div_ms as f64 * 1000.0)
+    } else {
+        -1.0
+    };
+    Ok((res.ttfb_ms, bytes, mbps, res.status_code, used_iface))
+}
+
+fn format_speed(mbps: f64) -> String {
+    if mbps <= 0.0 {
+        "—".to_string()
+    } else if mbps >= 1.0 {
+        format!("{:.1} Mbps", mbps)
+    } else {
+        format!("{:.0} Kbps", mbps * 1000.0)
+    }
+}
+
+fn format_bytes(b: u64) -> String {
+    if b >= 1024 * 1024 {
+        format!("{:.1} MB", b as f64 / (1024.0 * 1024.0))
+    } else if b >= 1024 {
+        format!("{} KB", b / 1024)
+    } else {
+        format!("{} B", b)
+    }
+}
+
+fn effective_interval_sec(cfg: &Config) -> u64 {
+    let base = cfg.interval_sec.clamp(3, 600);
+    if cfg.screen_interactive || !cfg.screen_off_backoff {
+        base
+    } else {
+        (base * 3).max(60).min(600)
+    }
+}
+
+fn main() {
+    let args: Vec<String> = env::args().collect();
+    let mut config_path = String::from("/data/local/tmp/asterisk_keepalive.conf");
+    let mut status_path = String::from("/data/local/tmp/asterisk_keepalive.status.json");
+    let mut pid_path = String::from("/data/local/tmp/asterisk_keepalive.pid");
+    let mut pulse_once = false;
+
+    let mut i = 1;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--config" if i + 1 < args.len() => {
+                config_path = args[i + 1].clone();
+                i += 2;
+            }
+            "--status" if i + 1 < args.len() => {
+                status_path = args[i + 1].clone();
+                i += 2;
+            }
+            "--pid" if i + 1 < args.len() => {
+                pid_path = args[i + 1].clone();
+                i += 2;
+            }
+            "--pulse-once" => {
+                pulse_once = true;
+                i += 1;
+            }
+            _ => i += 1,
+        }
+    }
+
+    unsafe {
+        libc::signal(libc::SIGTERM, handle_signal as *const () as usize);
+        libc::signal(libc::SIGINT, handle_signal as *const () as usize);
+    }
+
+    let tls_config = build_tls_config();
+
+    if pulse_once {
+        let cfg = load_config(&config_path).unwrap_or_default();
+        let (cell_candidates, _) = detect_cellular_candidates();
+        let eps = resolve_endpoints(&cfg, &tls_config, &cell_candidates);
+        if let Some(ep) = eps.first() {
+            match execute_pulse(ep, cfg.pulse_bytes, &tls_config, &cell_candidates) {
+                Ok((ms, bytes, mbps, code, used_iface)) => {
+                    println!(
+                        "{{\"ok\":true,\"host\":\"{}\",\"latency_ms\":{},\"bytes\":{},\"speed_mbps\":{:.2},\"http_code\":{},\"iface\":\"{}\"}}",
+                        json_escape(&ep.display_host),
+                        ms,
+                        bytes,
+                        mbps,
+                        code,
+                        json_escape(&used_iface)
+                    );
+                }
+                Err(e) => {
+                    println!(
+                        "{{\"ok\":false,\"host\":\"{}\",\"error\":\"{}\"}}",
+                        json_escape(&ep.display_host),
+                        json_escape(&e)
+                    );
+                }
+            }
+        } else {
+            println!("{{\"ok\":false,\"error\":\"no endpoints\"}}");
+        }
+        return;
+    }
+
+    write_atomic(&pid_path, &format!("{}\n", std::process::id()));
+
+    let mut status = StatusSnapshot::new();
+    let mut cfg = load_config(&config_path).unwrap_or_default();
+    let mut last_nonce = cfg.pulse_nonce;
+    let mut endpoints: Vec<Endpoint> = Vec::new();
+    let mut cursor = 0usize;
+    let mut last_resolve: Option<Instant> = None;
+
+    status.push_log("Rust Keep-Alive daemon started".to_string());
+    write_atomic(&status_path, &status.to_json());
+
+    while !STOP_FLAG.load(Ordering::SeqCst) {
+        if let Some(next_cfg) = load_config(&config_path) {
+            let needs_reset = next_cfg.mode != cfg.mode
+                || next_cfg.custom_target != cfg.custom_target
+                || next_cfg.pulse_bytes != cfg.pulse_bytes
+                || next_cfg.pulse_nonce != last_nonce;
+            last_nonce = next_cfg.pulse_nonce;
+            cfg = next_cfg;
+            if needs_reset {
+                endpoints.clear();
+                cursor = 0;
+                last_resolve = None;
+            }
+        }
+
+        if !cfg.enabled {
+            break;
+        }
+
+        let (cell_candidates, wifi_up) = detect_cellular_candidates();
+        if cfg.cellular_only && (cell_candidates.is_empty() || wifi_up) {
+            status.running = true;
+            status.waiting_cellular = true;
+            status.network = if wifi_up {
+                String::from("Wi-Fi")
+            } else {
+                String::from("No Cellular")
+            };
+            status.iface = String::new();
+            status.method = String::from("Rust Standby");
+            write_atomic(&status_path, &status.to_json());
+            sleep_interruptible(&config_path, last_nonce, 15);
+            continue;
+        }
+        let primary_iface = cell_candidates
+            .first()
+            .map(|c| c.name.clone())
+            .unwrap_or_default();
+        status.network = if !cell_candidates.is_empty() {
+            String::from("Mobile Data")
+        } else if wifi_up {
+            String::from("Wi-Fi")
+        } else {
+            String::from("Active Net")
+        };
+        status.iface = primary_iface.clone();
+        status.waiting_cellular = false;
+
+        let should_resolve = endpoints.is_empty()
+            || last_resolve
+                .map(|t| t.elapsed() >= Duration::from_secs(RESOLVE_TTL_SECS))
+                .unwrap_or(true);
+        if should_resolve {
+            status.method = String::from("Rust Resolving...");
+            write_atomic(&status_path, &status.to_json());
+            endpoints = resolve_endpoints(&cfg, &tls_config, &cell_candidates);
+            cursor = 0;
+            last_resolve = Some(Instant::now());
+        }
+
+        let Some(ep) = endpoints.get(cursor).cloned() else {
+            status.error = String::from("No live Speedtest/Fast.com servers found");
+            status.method = String::from("Rust No Endpoints");
+            write_atomic(&status_path, &status.to_json());
+            sleep_interruptible(&config_path, last_nonce, 8);
+            continue;
+        };
+
+        let scheme_label = if ep.url.starts_with("https://") {
+            "HTTPS"
+        } else {
+            "HTTP"
+        };
+
+        match execute_pulse(&ep, cfg.pulse_bytes, &tls_config, &cell_candidates) {
+            Ok((rtt_ms, bytes, mbps, code, used_iface)) => {
+                status.ping_count += 1;
+                status.active_host = ep.display_host.clone();
+                status.active_url = ep.url.clone();
+                status.latency_ms = rtt_ms as i64;
+                status.speed_mbps = mbps;
+                status.bytes = bytes;
+                status.http_code = code;
+                status.iface = used_iface.clone();
+                status.method = format!("Rust {} {} [{}]", ep.source, scheme_label, used_iface);
+                status.last_success_ms = epoch_ms();
+                status.error.clear();
+                status.push_log(format!(
+                    "✓ {} [{}] · {}ms · {} ({})",
+                    ep.display_host,
+                    used_iface,
+                    rtt_ms,
+                    format_bytes(bytes),
+                    format_speed(mbps)
+                ));
+                write_atomic(&status_path, &status.to_json());
+                sleep_interruptible(&config_path, last_nonce, effective_interval_sec(&cfg));
+            }
+            Err(err) => {
+                status.active_host = ep.display_host.clone();
+                status.active_url = ep.url.clone();
+                status.latency_ms = -1;
+                status.speed_mbps = -1.0;
+                status.bytes = 0;
+                status.http_code = 0;
+                status.method = format!("Rust {} Failover", ep.source);
+                status.error = err.clone();
+                status.push_log(format!("✕ {} · {}", ep.display_host, err));
+                if cursor + 1 < endpoints.len() {
+                    cursor += 1;
+                } else {
+                    endpoints.clear();
+                    cursor = 0;
+                    last_resolve = None;
+                }
+                write_atomic(&status_path, &status.to_json());
+                sleep_interruptible(&config_path, last_nonce, 3);
+            }
+        }
+    }
+
+    status.running = false;
+    status.network = String::from("Stopped");
+    status.method = String::from("Rust Stopped");
+    write_atomic(&status_path, &status.to_json());
+    let _ = fs::remove_file(&pid_path);
+}
+
+fn sleep_interruptible(config_path: &str, known_nonce: u64, seconds: u64) {
+    let deadline = Instant::now() + Duration::from_secs(seconds);
+    while !STOP_FLAG.load(Ordering::SeqCst) && Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(500));
+        if let Some(c) = load_config(config_path) {
+            if !c.enabled || c.pulse_nonce != known_nonce {
+                break;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_config_and_clamps_bounds() {
+        let cfg = parse_config_str(
+            "enabled=1\nmode=2\npulse_bytes=9999999\ninterval_sec=1\ncustom_target=fast.com\ncellular_only=0\nscreen_off_backoff=1\nscreen_interactive=0\npulse_nonce=42\n",
+        );
+        assert!(cfg.enabled);
+        assert_eq!(cfg.mode, 2);
+        assert_eq!(cfg.pulse_bytes, 512 * 1024);
+        assert_eq!(cfg.interval_sec, 3);
+        assert_eq!(cfg.custom_target, "fast.com");
+        assert!(!cfg.cellular_only);
+        assert!(cfg.screen_off_backoff);
+        assert!(!cfg.screen_interactive);
+        assert_eq!(cfg.pulse_nonce, 42);
+        assert_eq!(effective_interval_sec(&cfg), 60);
+    }
+
+    #[test]
+    fn parses_urls_with_ports_and_paths() {
+        let p = parse_url("https://cmb1.ooklaserver.net:8080/download?size=65536").unwrap();
+        assert_eq!(p.scheme, "https");
+        assert_eq!(p.host, "cmb1.ooklaserver.net");
+        assert_eq!(p.port, 8080);
+        assert_eq!(p.path_and_query, "/download?size=65536");
+        assert_eq!(host_header(&p), "cmb1.ooklaserver.net:8080");
+    }
+
+    #[test]
+    fn parses_ookla_json_and_xml_and_fast_json() {
+        let json = r#"[{"host":"cmb1.ooklaserver.net:8080","https_functional":1},{"host":"slt.lk:8080","https_functional":0}]"#;
+        let eps = extract_speedtest_endpoints_from_json(json, 65536);
+        assert_eq!(eps.len(), 2);
+        assert_eq!(eps[0].url, "https://cmb1.ooklaserver.net:8080/download?size=65536");
+        assert_eq!(eps[1].url, "http://slt.lk:8080/download?size=65536");
+
+        let xml = r#"<server host="dialog.lk:8080" /><server host="dialog.lk:8080" />"#;
+        let xeps = extract_speedtest_endpoints_from_xml(xml, 1024);
+        assert_eq!(xeps.len(), 1);
+        assert_eq!(xeps[0].url, "http://dialog.lk:8080/speedtest/latency.txt");
+
+        let fjson = r#"{"targets":[{"url":"https:\/\/ipv4-c001.1.oca.nflxvideo.net\/speedtest?e=1"},{"url":"https://bad.example/x"}]}"#;
+        let feps = extract_fast_endpoints_from_json(fjson);
+        assert_eq!(feps.len(), 1);
+        assert_eq!(feps[0].display_host, "ipv4-c001.1.oca.nflxvideo.net");
+    }
+
+    #[test]
+    fn decodes_chunked_body_and_escapes_json() {
+        let body = decode_chunked(b"4\r\nWiki\r\n5\r\npedia\r\n0\r\n\r\n");
+        assert_eq!(body, b"Wikipedia");
+        assert_eq!(json_escape("a\"b\\c\nd"), "a\\\"b\\\\c\\nd");
+    }
+
+    #[test]
+    fn parses_default_route_and_filters_link_local_ips() {
+        let table = "Iface\tDestination\tGateway\tFlags\tRefCnt\tUse\tMetric\tMask\tMTU\tWindow\tIRTT\n\
+wlan0\t00000000\t0101A8C0\t0003\t0\t0\t0\t00000000\t0\t0\t0\n\
+rmnet_data2\t00000000\t0100000A\t0003\t0\t0\t0\t00000000\t0\t0\t0\n\
+rmnet_data0\t0000000A\t00000000\t0001\t0\t0\t0\t000000FF\t0\t0\t0\n\
+v4-rmnet_data1\t00000000\t00000000\t0001\t0\t0\t0\t00000000\t0\t0\t0\n";
+        assert_eq!(
+            parse_default_route_ifaces(table),
+            vec!["rmnet_data2", "v4-rmnet_data1"]
+        );
+
+        assert!(is_usable_ipv4([10, 20, 30, 40]));
+        assert!(!is_usable_ipv4([127, 0, 0, 1]));
+        assert!(!is_usable_ipv4([169, 254, 1, 2]));
+        assert!(!is_usable_ipv4([0, 0, 0, 0]));
+
+        assert!(!is_global_ipv6([0xfe, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]));
+        assert!(!is_global_ipv6([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]));
+        assert!(is_global_ipv6([0x24, 0x02, 0xd0, 0x00, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]));
+    }
+
+    #[test]
+    fn ranks_default_route_and_ipv4_ahead_of_ipv6_only_ims() {
+        let mut list = vec![
+            CellCandidate {
+                name: "rmnet_data0".into(),
+                has_ipv4: false,
+                has_global_ipv6: true,
+                is_default_route: false,
+            },
+            CellCandidate {
+                name: "rmnet_data1".into(),
+                has_ipv4: true,
+                has_global_ipv6: true,
+                is_default_route: false,
+            },
+            CellCandidate {
+                name: "v4-rmnet_data2".into(),
+                has_ipv4: true,
+                has_global_ipv6: false,
+                is_default_route: true,
+            },
+        ];
+        list.sort_by(|a, b| cell_candidate_rank(a).cmp(&cell_candidate_rank(b)));
+        assert_eq!(list[0].name, "v4-rmnet_data2");
+        assert_eq!(list[1].name, "rmnet_data1");
+        assert_eq!(list[2].name, "rmnet_data0");
+    }
+}

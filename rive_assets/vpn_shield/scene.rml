@@ -1,0 +1,144 @@
+<Rive version="1" kind="fragment">
+    <Artboard defaultStateMachineId="0:7" styleId="0:5" width="512" height="512" name="VpnShieldOrb" id="0:2">
+        <LayoutComponentStyle name="Artboard Style" id="0:5"/>
+
+        <!-- Pure AMOLED Black & White minimal instrument orb with single vivid green signal dot -->
+
+        <!-- Central Vivid Green Active Core -->
+        <Shape x="256" y="256" scaleX="1" scaleY="1" opacity="1" name="CoreSpark" id="0:22">
+            <Ellipse width="22" height="22" originX="0.5" originY="0.5" name="CoreSparkPath"/>
+            <Fill name="CoreSparkFill">
+                <SolidColor colorValue="FF22C55E" name="CoreSparkColor"/>
+            </Fill>
+        </Shape>
+
+        <!-- Crisp White Inner Precision Ring -->
+        <Shape x="256" y="256" scaleX="1" scaleY="1" opacity="0.92" name="CoreRing" id="0:20">
+            <Ellipse width="76" height="76" originX="0.5" originY="0.5" name="CoreRingPath"/>
+            <Stroke thickness="2.5" cap="round" join="round" name="CoreRingStroke">
+                <SolidColor colorValue="FFFFFFFF" name="CoreRingColor"/>
+            </Stroke>
+        </Shape>
+
+        <!-- Carbon Core Disc -->
+        <Shape x="256" y="256" name="CoreDisc" id="0:18">
+            <Ellipse width="164" height="164" originX="0.5" originY="0.5" name="CoreDiscPath"/>
+            <Fill name="CoreDiscFill">
+                <SolidColor colorValue="FF0E0E0E" name="CoreDiscColor"/>
+            </Fill>
+            <Stroke thickness="1.5" cap="round" join="round" name="CoreDiscRim">
+                <SolidColor colorValue="FF262626" name="CoreDiscRimColor"/>
+            </Stroke>
+        </Shape>
+
+        <!-- Counter-Rotating Subtle Neutral Arc -->
+        <Shape x="256" y="256" rotation="0" name="GrayArc" id="0:16">
+            <Ellipse width="220" height="220" originX="0.5" originY="0.5" name="GrayArcPath"/>
+            <Stroke thickness="3" cap="round" join="round" name="GrayArcStroke">
+                <SolidColor colorValue="FF525252" name="GrayArcColor"/>
+                <TrimPath start="0" end="0.22" offset="0.48" modeValue="sequential" name="GrayTrim" id="0:17"/>
+            </Stroke>
+        </Shape>
+
+        <!-- Primary Sweeping Pure White Arc -->
+        <Shape x="256" y="256" rotation="0" name="WhiteArc" id="0:14">
+            <Ellipse width="260" height="260" originX="0.5" originY="0.5" name="WhiteArcPath"/>
+            <Stroke thickness="5" cap="round" join="round" name="WhiteArcStroke">
+                <SolidColor colorValue="FFFFFFFF" name="WhiteArcColor"/>
+                <TrimPath start="0" end="0.30" offset="0" modeValue="sequential" name="WhiteTrim" id="0:15"/>
+            </Stroke>
+        </Shape>
+
+        <!-- Expanding Minimal Sonar Hairline Ring -->
+        <Shape x="256" y="256" scaleX="1" scaleY="1" opacity="0.35" name="SonarRing" id="0:12">
+            <Ellipse width="310" height="310" originX="0.5" originY="0.5" name="SonarPath"/>
+            <Stroke thickness="1.5" cap="round" join="round" name="SonarStroke">
+                <SolidColor colorValue="FFFFFFFF" name="SonarColor"/>
+            </Stroke>
+        </Shape>
+
+        <Fill name="Background">
+            <SolidColor colorValue="FF000000" name="BgColor"/>
+        </Fill>
+
+        <StateMachine name="VpnStateMachine" id="0:7">
+            <StateMachineLayer name="OrbLayer" id="0:8">
+                <AnyState x="200" y="-120"/>
+                <ExitState x="440" y="-120"/>
+                <EntryState x="40" y="0">
+                    <StateTransition stateToId="0:30"/>
+                </EntryState>
+                <AnimationState x="200" y="0" animationId="0:6" id="0:30"/>
+            </StateMachineLayer>
+        </StateMachine>
+
+        <LinearAnimation loopValue="loop" duration="120" name="ConnectedPulse" id="0:6">
+            <KeyedObject objectId="0:14">
+                <KeyedProperty propertyKey="15">
+                    <KeyFrameDouble value="0" interpolationType="linear"/>
+                    <KeyFrameDouble value="6.2831855" interpolationType="linear" frame="120"/>
+                </KeyedProperty>
+            </KeyedObject>
+            <KeyedObject objectId="0:16">
+                <KeyedProperty propertyKey="15">
+                    <KeyFrameDouble value="0" interpolationType="linear"/>
+                    <KeyFrameDouble value="-6.2831855" interpolationType="linear" frame="120"/>
+                </KeyedProperty>
+            </KeyedObject>
+            <KeyedObject objectId="0:12">
+                <KeyedProperty propertyKey="16">
+                    <KeyFrameDouble value="0.88" interpolationType="linear"/>
+                    <KeyFrameDouble value="1.20" interpolationType="linear" frame="120"/>
+                </KeyedProperty>
+                <KeyedProperty propertyKey="17">
+                    <KeyFrameDouble value="0.88" interpolationType="linear"/>
+                    <KeyFrameDouble value="1.20" interpolationType="linear" frame="120"/>
+                </KeyedProperty>
+                <KeyedProperty propertyKey="18">
+                    <KeyFrameDouble value="0.42" interpolationType="linear"/>
+                    <KeyFrameDouble value="0.0" interpolationType="linear" frame="120"/>
+                </KeyedProperty>
+            </KeyedObject>
+            <KeyedObject objectId="0:20">
+                <KeyedProperty propertyKey="16">
+                    <KeyFrameDouble value="0.96" interpolationType="cubic">
+                        <CubicEaseInterpolator x1="0.42" y1="0" x2="0.58" y2="1"/>
+                    </KeyFrameDouble>
+                    <KeyFrameDouble value="1.06" interpolationType="cubic" frame="60">
+                        <CubicEaseInterpolator x1="0.42" y1="0" x2="0.58" y2="1"/>
+                    </KeyFrameDouble>
+                    <KeyFrameDouble value="0.96" interpolationType="linear" frame="120"/>
+                </KeyedProperty>
+                <KeyedProperty propertyKey="17">
+                    <KeyFrameDouble value="0.96" interpolationType="cubic">
+                        <CubicEaseInterpolator x1="0.42" y1="0" x2="0.58" y2="1"/>
+                    </KeyFrameDouble>
+                    <KeyFrameDouble value="1.06" interpolationType="cubic" frame="60">
+                        <CubicEaseInterpolator x1="0.42" y1="0" x2="0.58" y2="1"/>
+                    </KeyFrameDouble>
+                    <KeyFrameDouble value="0.96" interpolationType="linear" frame="120"/>
+                </KeyedProperty>
+            </KeyedObject>
+            <KeyedObject objectId="0:22">
+                <KeyedProperty propertyKey="16">
+                    <KeyFrameDouble value="0.88" interpolationType="cubic">
+                        <CubicEaseInterpolator x1="0.42" y1="0" x2="0.58" y2="1"/>
+                    </KeyFrameDouble>
+                    <KeyFrameDouble value="1.22" interpolationType="cubic" frame="60">
+                        <CubicEaseInterpolator x1="0.42" y1="0" x2="0.58" y2="1"/>
+                    </KeyFrameDouble>
+                    <KeyFrameDouble value="0.88" interpolationType="linear" frame="120"/>
+                </KeyedProperty>
+                <KeyedProperty propertyKey="17">
+                    <KeyFrameDouble value="0.88" interpolationType="cubic">
+                        <CubicEaseInterpolator x1="0.42" y1="0" x2="0.58" y2="1"/>
+                    </KeyFrameDouble>
+                    <KeyFrameDouble value="1.22" interpolationType="cubic" frame="60">
+                        <CubicEaseInterpolator x1="0.42" y1="0" x2="0.58" y2="1"/>
+                    </KeyFrameDouble>
+                    <KeyFrameDouble value="0.88" interpolationType="linear" frame="120"/>
+                </KeyedProperty>
+            </KeyedObject>
+        </LinearAnimation>
+    </Artboard>
+</Rive>
