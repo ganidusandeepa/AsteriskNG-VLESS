@@ -1,6 +1,9 @@
 # AsteriskNG VLESS (`arm64-v8a`)
 
 Root-first VLESS Android client based on AsteriskNG (**full source code on the [`main`](../../tree/main) branch**), featuring:
+- **Hutch LK HTTP 403 Fix** — omits `Range`, `?r=<nonce>`, and foreign `Referer` headers on Hutch/Custom targets, adds `Accept-Language` + `Sec-Fetch-*` headers, retries once cleanly on `403`, and treats WAF `403`/`405` on Custom endpoints as live bearer checks so keep-alive stops failing or hammering the WAF
+- **GeoIP & Rule Resources Fix + Pure AMOLED Redesign** — verified jsDelivr CDN mirror fallback (`cdn.jsdelivr.net` / `testingcf.jsdelivr.net` / `fastly.jsdelivr.net`), proxy-to-direct fallback on HTTP `403`/`408`/`429`/`5xx` and IO errors, `Accept-Encoding: identity`, `.dat` HTML error-page rejection, resilient batch updates, live per-file progress bars + inline error text, and a redesigned pure-AMOLED `Geo & Rules` screen
+- **VPN Exit IP Card** — new pure-AMOLED card on Home below the Hero card performing a single lookup on connect (or manual refresh, zero background polling) strictly via the local SOCKS5 tunnel proxy when available, with location/ISP, `TUNNEL` badge, copy, and hide/show toggle
 - **Zero-Wakeup Rust Keep-Alive + 5-Min Hutch LK Screen-Off Backoff** — replaced 500 ms config polling with `inotify` + `poll` + signal self-pipe (`0` periodic wakeups), added 5-minute (`300s`) screen-off cadence specifically for Hutch LK (`oneapp.hutch.lk` / `*.hutch.lk`, guarded to Custom mode), and paused UI polling/sparkline timers when backgrounded
 - **Opt-In Reversible Root Low-Latency TCP Tuner (`RootLowLatencyTuner`)** — Settings → Power & Throughput → **Low-Latency TCP (BBR)**: strictly ROOT-only allowlisted sysctl tuning (`bbr`, `fq`, `tcp_slow_start_after_idle=0`, `tcp_fastopen=3`, `tcp_mtu_probing=1`, `tcp_notsent_lowat=131072`, 16 MB buffers, SACK/window scaling/timestamps) with backup & restore in `filesDir/root_tcp_orig.kv`
 - **Physical WAN Throughput Fix (`PhysicalThroughputSampler`)** — replaced `TrafficStats.getTotalRxBytes()` (which double/triple-counts `rmnet_data0` + `tun0` + `v4-rmnet*`) with physical WAN interface sampling from `/proc/net/dev` (or `TrafficStats.getMobileRxBytes()` on cellular VPN), refusing to show fake doubled speeds under Wi-Fi VPNs
@@ -21,9 +24,9 @@ Root-first VLESS Android client based on AsteriskNG (**full source code on the [
 - **R8-minified, resource-shrunk `arm64-v8a` release build** (signed with debug keystore for direct Android install)
 
 ## Download & Install
-- **APK:** [`AsteriskNG-arm64-v8a-release.apk`](./AsteriskNG-arm64-v8a-release.apk) (`arm64-v8a` only, `24.78 MiB` / `25,984,006` bytes)
-- **SHA-256:** `97efc78b10046a53a4ad470c134922bdf867aec7a5acf9b9331f3ab0e76b8e50`
-- **Source Code:** [`main` branch (`d09b883`)](../../tree/main)
-- **Tests / Lint:** 11/11 Rust tests, 37/37 Android unit tests, 0 lint errors
+- **APK:** [`AsteriskNG-arm64-v8a-release.apk`](./AsteriskNG-arm64-v8a-release.apk) (`arm64-v8a` only, `24.79 MiB` / `25,991,142` bytes)
+- **SHA-256:** `c48603b5ec65d1bb93180610e25afe26596539b8425859035d7ff39cd15449b5`
+- **Source Code:** [`main` branch](../../tree/main)
+- **Tests / Lint:** 12/12 Rust tests, 42/42 Android unit tests, 0 lint errors
 
 > **Note on TLS / `allowInsecure`:** Bundled Xray-core v26.12.25 permanently removed `"allowInsecure": true`. Legacy `insecure=1` / `allowInsecure=1` VLESS links now auto-convert on import using `verifyPeerCertByName` (`vcn`) when `sni != host`; if a server uses a **self-signed** certificate, add `&pcs=<SHA256_HEX>` for certificate pinning.
