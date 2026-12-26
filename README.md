@@ -1,6 +1,8 @@
 # AsteriskNG VLESS (`arm64-v8a`)
 
 Root-first VLESS Android client based on AsteriskNG featuring:
+- **Surfshark / Normal VPN Chaining Fix (`RootVpnProtectMark`)** — injects Android's `PROTECTED_FROM_VPN` mark (`0x20000` / `131072`) onto root-mode Xray outbound sockets when `Normal VPN Coexistence` is ON so Xray's upstream VLESS connection never loops back into `tun0`
+- **Rust Keep-Alive Timeout Fix (`libasterisk_keepalive.so`)** — filters out `fe80::` link-local/IMS interfaces, ranks cellular candidates via `/proc/net/route` + `v4-rmnet*` (464XLAT), sets `SO_MARK = 0x20000`, tries multiple IPv4/IPv6 addresses and cellular interfaces with unbound default fallback, and falls back from HTTPS to HTTP on Ookla TLS failures
 - **Verified Crash Fixes (from real S20 AndroidRuntime log)**
   - Fixed `OneShotRimSweep` **Connect** crash (`IllegalArgumentException: attempting to set a color uniform using the non-color specific APIs: uAccent`) by switching `uAccent`/`uSecondary` to `uniform float4` + `setFloatUniform(r, g, b, a)`
   - Fixed **Keep-Alive** startup/toggle crash (`ExceptionInInitializerError` → ICU4C `PatternSyntaxException: \{[^{}]*}` in `KeepAliveConfig.kt`) by escaping `\{[^{}]*\}` (verified absent in release DEX)
@@ -13,7 +15,7 @@ Root-first VLESS Android client based on AsteriskNG featuring:
 - **R8-minified, resource-shrunk `arm64-v8a` release build** (signed with debug keystore for direct Android install)
 
 ## Download & Install
-- **APK:** [`AsteriskNG-arm64-v8a-release.apk`](./AsteriskNG-arm64-v8a-release.apk) (`arm64-v8a` only, `24.76 MiB` / `25,958,406` bytes)
-- **SHA-256:** `7f81fee7f37a7f14b24f844c5a7429d448fcbb1d18c3ac66b69944b67fa9bd6e`
+- **APK:** [`AsteriskNG-arm64-v8a-release.apk`](./AsteriskNG-arm64-v8a-release.apk) (`arm64-v8a` only, `24.76 MiB` / `25,965,326` bytes)
+- **SHA-256:** `89fd6c09d2ee5b65915bfd16125f6842b65c8fea72d123d03cce693c68ac9772`
 
 > **Note on TLS / `allowInsecure`:** Bundled Xray-core v26.12.25 permanently removed `"allowInsecure": true`. Legacy `insecure=1` / `allowInsecure=1` VLESS links now auto-convert on import using `verifyPeerCertByName` (`vcn`) when `sni != host`; if a server uses a **self-signed** certificate, add `&pcs=<SHA256_HEX>` for certificate pinning.
