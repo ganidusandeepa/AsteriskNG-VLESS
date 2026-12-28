@@ -1,6 +1,7 @@
 # AsteriskNG VLESS (`arm64-v8a`)
 
 Root-first VLESS Android client based on AsteriskNG (**full source code on the [`main`](../../tree/main) branch**), featuring:
+- **Xray-core Low-Heat / Full-Speed Config Optimization** — `Full-Speed Direct Preset` now disables per-connection HTTP/TLS/QUIC `sniffing` on global routing, enables `serveStale` DNS, and disables redundant `parallelQuery` DNS alongside `Mux` off, `accessLog` off, `stats` API off, and `coreLogLevel = 4`; added a manual **Packet Sniffing** toggle under **Power & Throughput** (`AndroidLibXrayLite` `v26.12.25` & `hev-socks5-tunnel` `2.21.0` confirmed latest upstream)
 - **App-Level Heat Fixes (0 FPS Idle + Reduced Wakeups)**
   - Stopped 3 continuous 120Hz idle animations: Hero Lottie orb now plays only while connecting (`0 FPS` idle when connected), Keep-Alive card Lottie replaced with a static icon, and Routing `Kernel Packet Topology` flow is static while resting
   - Isolated the 1-second session timer into `SessionTimerText` so it no longer recomposes the entire Home screen every second
@@ -35,8 +36,8 @@ Root-first VLESS Android client based on AsteriskNG (**full source code on the [
 - **R8-minified, resource-shrunk `arm64-v8a` release build** (signed with debug keystore for direct Android install)
 
 ## Download & Install
-- **APK:** [`AsteriskNG-arm64-v8a-release.apk`](./AsteriskNG-arm64-v8a-release.apk) (`arm64-v8a` only, `24.81 MiB` / `26,020,222` bytes)
-- **SHA-256:** `b64def468b6d8bdc3b01324637670f83d680359077a7c4fea30dac1be21cdff0`
+- **APK:** [`AsteriskNG-arm64-v8a-release.apk`](./AsteriskNG-arm64-v8a-release.apk) (`arm64-v8a` only, `24.81 MiB` / `26,020,402` bytes)
+- **SHA-256:** `851626d08672774364f1628761f8f1e98842f4c85b36e8df9bb6ba36fae78d63`
 - **Source Code:** [`main` branch](../../tree/main)
 - **Tests / Lint:** 16/16 Rust tests, 49/49 Android unit tests, 0 lint errors
 
