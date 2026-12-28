@@ -109,6 +109,9 @@ internal fun AppState.withRootVlessLowBatteryProfile(
         enableMux = false,
         enableAccessLog = false,
         coreLogLevel = CoreLogLevelErrorOnly,
+        enableDnsServeStale = true,
+        enableDnsParallelQuery = false,
+        enableSniffing = if (fullSpeedGlobalRouting) false else enableSniffing,
         enableNormalVpnCoexistence = coexistWithNormalVpn,
     )
     if (!fullSpeedGlobalRouting) return updated

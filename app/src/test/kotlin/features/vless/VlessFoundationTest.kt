@@ -78,6 +78,10 @@ class VlessFoundationTest {
         assertFalse(tuned.enableTrafficStatsNotification)
         assertFalse(tuned.enableMux)
         assertFalse(tuned.enableAccessLog)
+        assertEquals(4, tuned.coreLogLevel)
+        assertFalse(tuned.enableSniffing)
+        assertTrue(tuned.enableDnsServeStale)
+        assertFalse(tuned.enableDnsParallelQuery)
         assertTrue(tuned.enableNormalVpnCoexistence)
         assertEquals(listOf("private_direct", "private_domains_direct"), tuned.routeRules.map { it.remarks })
     }

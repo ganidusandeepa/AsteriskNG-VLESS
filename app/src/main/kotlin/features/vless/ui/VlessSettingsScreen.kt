@@ -364,6 +364,24 @@ fun VlessSettingsScreen(
                     },
                 )
                 SettingsInsetDivider()
+                SettingsSwitchRow(
+                    symbol = MiuixIcons.Symbol.Tune,
+                    badgeColor = colors.onSurfaceVariant,
+                    title = "Packet Sniffing",
+                    subtitle = if (appState.enableSniffing) {
+                        "On · Required for domain/geosite routing rules"
+                    } else {
+                        "Off · Lower Xray CPU & heat on global routing"
+                    },
+                    checked = appState.enableSniffing,
+                    onCheckedChange = { enabled ->
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        updateAppState { current ->
+                            current.copy(enableSniffing = enabled)
+                        }
+                    },
+                )
+                SettingsInsetDivider()
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -371,7 +389,7 @@ fun VlessSettingsScreen(
                             haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                             controller.applyLowBatteryFullSpeedPreset(fullSpeedGlobalRouting = true)
                             scope.launch {
-                                services.tipNotifier.show("Applied Full-Speed Low-Battery VLESS preset")
+                                services.tipNotifier.show("Applied Full-Speed Low-Heat VLESS preset")
                             }
                         }
                         .padding(horizontal = 16.dp, vertical = 13.dp),
@@ -386,7 +404,7 @@ fun VlessSettingsScreen(
                             color = colors.onSurface,
                         )
                         Text(
-                            text = "No Mux · UDP-443 Open · Root TPROXY",
+                            text = "No Mux · No Sniff · Stale DNS · Root TPROXY",
                             style = VlessMonoStyle.copy(fontSize = 11.sp),
                             color = colors.onSurfaceVariant,
                         )
