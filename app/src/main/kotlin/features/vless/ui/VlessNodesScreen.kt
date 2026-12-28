@@ -27,6 +27,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -37,6 +38,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -78,12 +80,14 @@ import engine.proxy.latency.ProxyServerLatencyTestMode
 import engine.proxy.latency.ProxyServerLatencyTestResult
 import features.proxy.server.list.ProxyServerEditResultHandler
 import features.proxy.server.list.proxyServerListMessages
+import features.proxy.server.usecase.TlsCertFingerprintFetcher
 import features.vless.VlessNodeSummary
 import features.vless.parseAndValidateVlessUri
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.blur.Backdrop
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.ConnectionSpeed
+import top.yukonga.miuix.kmp.icon.symbol.Delete
 import top.yukonga.miuix.kmp.icon.symbol.Edit
 import top.yukonga.miuix.kmp.icon.symbol.Ok
 import top.yukonga.miuix.kmp.icon.symbol.Paste
@@ -130,6 +134,10 @@ fun VlessNodesScreen(
     var showImportSheet by remember { mutableStateOf(false) }
     var importUriDraft by remember { mutableStateOf("") }
     var isTestingAll by remember { mutableStateOf(false) }
+    var pendingDeleteNode by remember { mutableStateOf<VlessNodeSummary?>(null) }
+    var isDeletingNode by remember { mutableStateOf(false) }
+    var isFetchingCertPin by remember { mutableStateOf(false) }
+    var fetchedCertStatus by remember { mutableStateOf<String?>(null) }
     val latencyResults = remember { mutableStateMapOf<Int, ProxyServerLatencyTestResult>() }
 
     val filteredServers = remember(state.servers, searchQuery) {
@@ -482,6 +490,10 @@ fun VlessNodesScreen(
                                 )
                             }
                         },
+                        onDelete = {
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            pendingDeleteNode = node
+                        },
                     )
                 }
             }
@@ -588,15 +600,85 @@ fun VlessNodesScreen(
                             modifier = Modifier.weight(1f),
                         )
                     }
+                    if (parsedNode.parms.security.equals("tls", ignoreCase = true)) {
+                        val target = remember(importUriDraft) {
+                            TlsCertFingerprintFetcher.extractTargetFromVlessUri(importUriDraft)
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(colors.surfaceContainerHigh)
+                                    .clickable(enabled = !isFetchingCertPin && target != null) {
+                                        val (host, port, sni) = target ?: return@clickable
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        scope.launch {
+                                            isFetchingCertPin = true
+                                            fetchedCertStatus = "Fetching TLS cert from $host:$port..."
+                                            try {
+                                                val result = TlsCertFingerprintFetcher.fetch(host, port, sni)
+                                                result.onSuccess { info ->
+                                                    importUriDraft = TlsCertFingerprintFetcher.applyPinToVlessUri(
+                                                        importUriDraft,
+                                                        info.sha256Hex,
+                                                    )
+                                                    fetchedCertStatus = "Pinned pcs=${info.sha256Hex.take(12)}... (SNI ${info.sni})"
+                                                    services.tipNotifier.show("Certificate fingerprint pinned")
+                                                }.onFailure { err ->
+                                                    fetchedCertStatus = "Fetch failed: ${err.message?.take(60) ?: err.javaClass.simpleName}"
+                                                }
+                                            } catch (e: kotlinx.coroutines.CancellationException) {
+                                                throw e
+                                            } catch (t: Throwable) {
+                                                fetchedCertStatus = "Fetch failed: ${t.message?.take(60) ?: t.javaClass.simpleName}"
+                                            } finally {
+                                                isFetchingCertPin = false
+                                            }
+                                        }
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                            ) {
+                                Text(
+                                    text = if (isFetchingCertPin) "Fetching..." else "Fetch Cert Pin (SHA-256)",
+                                    style = VlessMonoStyle.copy(fontSize = 11.sp, fontWeight = FontWeight.SemiBold),
+                                    color = if (isFetchingCertPin) colors.latencyAmber else colors.onSurface,
+                                )
+                            }
+                            if (!parsedNode.parms.pcs.isNullOrBlank()) {
+                                Text(
+                                    text = "pcs set",
+                                    style = VlessMonoStyle.copy(fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold),
+                                    color = colors.connectedEmerald,
+                                )
+                            }
+                        }
+                        fetchedCertStatus?.let { statusText ->
+                            Text(
+                                text = statusText,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = when {
+                                    statusText.startsWith("Pinned") -> colors.connectedEmerald
+                                    statusText.startsWith("Fetch failed") -> colors.errorRed
+                                    else -> colors.onSurfaceVariant
+                                },
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
                     val hadLegacyInsecure = importUriDraft.contains("allowInsecure", ignoreCase = true) ||
                         importUriDraft.contains("insecure=", ignoreCase = true)
                     if (hadLegacyInsecure) {
                         val inferredVcn = parsedNode.parms.vcn.orEmpty()
                         Text(
                             text = if (inferredVcn.isNotBlank()) {
-                                "Auto-converted insecure TLS → vcn=$inferredVcn (add pcs if server uses self-signed cert)"
+                                "Auto-converted insecure TLS → vcn=$inferredVcn (or tap Fetch Cert Pin above)"
                             } else {
-                                "Stripped unsupported allowInsecure flag for Xray v26+ (add pcs if server uses self-signed cert)"
+                                "Stripped unsupported allowInsecure flag for Xray v26+ (tap Fetch Cert Pin above for self-signed certs)"
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = colors.latencyAmber,
@@ -645,6 +727,77 @@ fun VlessNodesScreen(
                 Spacer(modifier = Modifier.height(14.dp))
             }
         }
+    }
+
+    pendingDeleteNode?.let { targetNode ->
+        val isActiveRunning = state.isRunning && targetNode.id == state.selectedServer?.id
+        AlertDialog(
+            onDismissRequest = { if (!isDeletingNode) pendingDeleteNode = null },
+            containerColor = colors.surfaceContainerLow,
+            titleContentColor = colors.onSurface,
+            textContentColor = colors.onSurfaceVariant,
+            title = {
+                Text(
+                    text = "Delete Config?",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = colors.onSurface,
+                )
+            },
+            text = {
+                Text(
+                    text = if (isActiveRunning) {
+                        "\"${targetNode.remarks}\" is currently connected. Deleting it will disconnect the tunnel and remove this profile."
+                    } else {
+                        "Remove \"${targetNode.remarks}\" (${targetNode.host}:${targetNode.port}) from your saved configs?"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.onSurfaceVariant,
+                )
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { pendingDeleteNode = null },
+                    enabled = !isDeletingNode,
+                ) {
+                    Text("Cancel", color = colors.onSurfaceVariant)
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !isDeletingNode,
+                    onClick = {
+                        scope.launch {
+                            isDeletingNode = true
+                            try {
+                                val res = controller.deleteServer(targetNode.id)
+                                res.onSuccess { wasRunning ->
+                                    latencyResults.remove(targetNode.id)
+                                    pendingDeleteNode = null
+                                    services.tipNotifier.show(
+                                        if (wasRunning) "Disconnected & deleted ${targetNode.remarks}"
+                                        else "Deleted ${targetNode.remarks}",
+                                    )
+                                }.onFailure { err ->
+                                    services.tipNotifier.show(err.message ?: "Failed to delete config")
+                                }
+                            } catch (e: kotlinx.coroutines.CancellationException) {
+                                throw e
+                            } catch (t: Throwable) {
+                                services.tipNotifier.show(t.message ?: "Failed to delete config")
+                            } finally {
+                                isDeletingNode = false
+                            }
+                        }
+                    },
+                ) {
+                    Text(
+                        text = if (isDeletingNode) "Deleting..." else "Delete",
+                        color = colors.errorRed,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            },
+        )
     }
 }
 
@@ -727,6 +880,7 @@ private fun VlessGroupedNodeRow(
     latencyResult: ProxyServerLatencyTestResult?,
     onSelect: () -> Unit,
     onEdit: () -> Unit,
+    onDelete: () -> Unit,
 ) {
     val colors = LocalVlessColors.current
     Row(
@@ -861,23 +1015,43 @@ private fun VlessGroupedNodeRow(
 
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                modifier = Modifier
-                    .clip(RoundedCornerShape(6.dp))
-                    .clickable(onClick = onEdit)
-                    .padding(horizontal = 4.dp, vertical = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Icon(
-                    painter = rememberSymbolPainter(MiuixIcons.Symbol.Edit),
-                    contentDescription = "Edit node",
-                    tint = colors.outline,
-                    modifier = Modifier.size(13.dp),
-                )
-                Text(
-                    text = "Edit",
-                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
-                    color = colors.outline,
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable(onClick = onEdit)
+                        .padding(horizontal = 4.dp, vertical = 2.dp),
+                ) {
+                    Icon(
+                        painter = rememberSymbolPainter(MiuixIcons.Symbol.Edit),
+                        contentDescription = "Edit node",
+                        tint = colors.outline,
+                        modifier = Modifier.size(13.dp),
+                    )
+                    Text(
+                        text = "Edit",
+                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+                        color = colors.outline,
+                    )
+                }
+
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable(onClick = onDelete)
+                        .padding(horizontal = 4.dp, vertical = 2.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        painter = rememberSymbolPainter(MiuixIcons.Symbol.Delete),
+                        contentDescription = "Delete node",
+                        tint = colors.errorRed.copy(alpha = 0.85f),
+                        modifier = Modifier.size(13.5.dp),
+                    )
+                }
             }
         }
     }

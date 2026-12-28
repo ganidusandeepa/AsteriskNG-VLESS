@@ -10,10 +10,19 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
 import app.R
 import features.proxy.server.model.GrpcModes
 import features.proxy.server.model.RawHeaderTypes
@@ -31,6 +40,9 @@ import features.proxy.server.model.finalMaskText
 import features.proxy.server.model.selectTransport
 import features.proxy.server.model.toCanonicalV2RayTransportType
 import features.proxy.server.model.transportOptions
+import features.proxy.server.usecase.TlsCertFingerprintFetcher
+import kotlinx.coroutines.launch
+import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.SmallTitle
 
 private val TlsSecurityOptions = listOf("none", "tls")
@@ -40,6 +52,8 @@ internal fun LazyListScope.v2rayServerTransport(
     params: V2RayParameters,
     drafts: MutableMap<String, V2RayParameters>,
     xdriveSelected: MutableState<Boolean>? = null,
+    serverHost: (() -> String)? = null,
+    serverPort: (() -> String)? = null,
 ) {
     item(key = "transport") {
         SmallTitle(text = stringResource(R.string.proxy_editor_transport))
@@ -181,10 +195,20 @@ internal fun LazyListScope.v2rayServerTransport(
             }
         }
     }
-    proxySecurity(params, allowReality = xdriveSelected?.value != true)
+    proxySecurity(
+        params,
+        allowReality = xdriveSelected?.value != true,
+        serverHost = serverHost,
+        serverPort = serverPort,
+    )
 }
 
-internal fun LazyListScope.proxySecurity(params: V2RayParameters, allowReality: Boolean) {
+internal fun LazyListScope.proxySecurity(
+    params: V2RayParameters,
+    allowReality: Boolean,
+    serverHost: (() -> String)? = null,
+    serverPort: (() -> String)? = null,
+) {
     item(key = "security") {
         val security = proxyEditorSelectField(
             title = stringResource(R.string.proxy_editor_security),
@@ -198,6 +222,10 @@ internal fun LazyListScope.proxySecurity(params: V2RayParameters, allowReality: 
             enter = fadeIn() + expandVertically(),
             exit = securityExit,
         ) {
+            val scope = rememberCoroutineScope()
+            var isFetchingPin by remember { mutableStateOf(false) }
+            var pinFetchMessage by remember { mutableStateOf<String?>(null) }
+
             Column {
                 SmallTitle(text = stringResource(R.string.proxy_editor_tls_settings))
                 ProxyEditorTextField("SNI", params.sni ?: "") { params.sni = it }
@@ -205,6 +233,45 @@ internal fun LazyListScope.proxySecurity(params: V2RayParameters, allowReality: 
                 ProxyEditorTextField("ALPN", params.alpn.orEmpty()) { params.alpn = it }
                 ProxyEditorTextField("EchConfigList", params.ech ?: "") { params.ech = it }
                 ProxyEditorTextField(stringResource(R.string.proxy_editor_certificate_fingerprint), params.pcs ?: "") { params.pcs = it }
+                if (serverHost != null) {
+                    BasicComponent(
+                        title = if (isFetchingPin) "Fetching SHA-256 fingerprint..." else "Fetch Certificate Fingerprint",
+                        summary = pinFetchMessage ?: "Connects via TLS to read leaf cert SHA-256 pin (pcs)",
+                        enabled = !isFetchingPin,
+                        onClick = {
+                            val host = serverHost().trim()
+                            val port = serverPort?.invoke()?.trim()?.toIntOrNull() ?: 443
+                            val sni = params.sni?.trim().orEmpty().ifBlank { params.host?.trim().orEmpty() }.ifBlank { host }
+                            if (host.isEmpty()) {
+                                pinFetchMessage = "Enter server address first"
+                                return@BasicComponent
+                            }
+                            scope.launch {
+                                isFetchingPin = true
+                                pinFetchMessage = "Handshaking with $host:$port (SNI: $sni)..."
+                                try {
+                                    TlsCertFingerprintFetcher.fetch(host, port, sni)
+                                        .onSuccess { info ->
+                                            params.pcs = info.sha256Hex
+                                            pinFetchMessage = "Pinned: ${info.sha256Hex.take(16)}..."
+                                        }
+                                        .onFailure { err ->
+                                            pinFetchMessage = "Failed: ${err.message?.take(64) ?: err.javaClass.simpleName}"
+                                        }
+                                } catch (e: kotlinx.coroutines.CancellationException) {
+                                    throw e
+                                } catch (t: Throwable) {
+                                    pinFetchMessage = "Failed: ${t.message?.take(64) ?: t.javaClass.simpleName}"
+                                } finally {
+                                    isFetchingPin = false
+                                }
+                            }
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 4.dp),
+                    )
+                }
                 ProxyEditorTextField("VerifyPeerCertByName", params.vcn ?: "") { params.vcn = it }
             }
         }

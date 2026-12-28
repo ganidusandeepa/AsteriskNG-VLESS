@@ -73,15 +73,31 @@ internal fun LazyListScope.proxyServerEditorContent(
         }
         is VMess -> {
             vmessProxyServer(proxyServer)
-            v2rayServerTransport(proxyServer.parms, options.transportDrafts)
+            v2rayServerTransport(
+                proxyServer.parms,
+                options.transportDrafts,
+                serverHost = { proxyServer.server },
+                serverPort = { proxyServer.port },
+            )
         }
         is Trojan -> {
             trojanProxyServer(proxyServer)
-            v2rayServerTransport(proxyServer.parms, options.transportDrafts)
+            v2rayServerTransport(
+                proxyServer.parms,
+                options.transportDrafts,
+                serverHost = { proxyServer.server },
+                serverPort = { proxyServer.port },
+            )
         }
         is VLESS -> {
             vlessProxyServer(proxyServer, showFlow = !options.xdriveSelected.value)
-            v2rayServerTransport(proxyServer.parms, options.transportDrafts, options.xdriveSelected)
+            v2rayServerTransport(
+                proxyServer.parms,
+                options.transportDrafts,
+                options.xdriveSelected,
+                serverHost = { proxyServer.server },
+                serverPort = { proxyServer.port },
+            )
         }
         is Wireguard -> wireguardProxyServer(proxyServer)
         is Hysteria2 -> hysteria2ProxyServer(proxyServer)

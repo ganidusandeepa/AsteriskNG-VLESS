@@ -17,11 +17,20 @@ import java.net.NetworkInterface
 internal data class ActiveNormalVpnSnapshot(
     val hasActiveNormalVpn: Boolean,
     val interfaceNames: List<String>,
+    val netMergeInstalled: Boolean = false,
 )
 
 internal object NormalVpnCoexistence {
+    const val NetMergePackageName: String = "org.netmerge.android"
     val DefaultTunnelInterfaceSelectors: List<String> = listOf("tun+")
     private val OwnVirtualInterfaces: Set<String> = setOf("asterisk0")
+
+    fun isNetMergeInstalled(context: Context): Boolean {
+        return runCatching {
+            context.packageManager.getApplicationInfoCompat(NetMergePackageName)
+            true
+        }.getOrDefault(false)
+    }
 
     fun detectActiveNormalVpn(
         context: Context,
@@ -67,6 +76,7 @@ internal object NormalVpnCoexistence {
         return ActiveNormalVpnSnapshot(
             hasActiveNormalVpn = ordered.isNotEmpty(),
             interfaceNames = ordered,
+            netMergeInstalled = isNetMergeInstalled(context),
         )
     }
 
@@ -97,14 +107,24 @@ internal object NormalVpnCoexistence {
         coexistenceEnabled: Boolean,
         bypassPackages: List<String>,
         ownUid: Int = Process.myUid(),
+        includeNetMergeIfInstalled: Boolean = true,
     ): List<Int> {
-        if (!coexistenceEnabled || bypassPackages.isEmpty()) {
+        if (!coexistenceEnabled) {
+            return listOf(ownUid)
+        }
+        val effectivePackages = buildList {
+            addAll(bypassPackages)
+            if (includeNetMergeIfInstalled && NetMergePackageName !in bypassPackages) {
+                add(NetMergePackageName)
+            }
+        }
+        if (effectivePackages.isEmpty()) {
             return listOf(ownUid)
         }
         val userId = ownUid.toAndroidUserId()
         return resolveBypassUidsWithLookup(
             ownUid = ownUid,
-            bypassPackages = bypassPackages,
+            bypassPackages = effectivePackages,
             resolvePackageUid = { packageName ->
                 runCatching {
                     val appId = context.packageManager

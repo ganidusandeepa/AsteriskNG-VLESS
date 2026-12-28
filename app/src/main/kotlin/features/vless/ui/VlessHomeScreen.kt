@@ -14,6 +14,8 @@ import androidx.lifecycle.repeatOnLifecycle
 import app.LocalAppStateStore
 import app.collectAppState
 import engine.network.toPortOrNull
+import features.vless.MonthlyDataUsageSnapshot
+import features.vless.MonthlyDataUsageStore
 import features.vless.PhysicalThroughputSampler
 import features.vless.VpnExitIpChecker
 import features.vless.VpnExitIpInfo
@@ -724,6 +726,49 @@ fun VlessHomeScreen(
                 val cm = context.getSystemService(ClipboardManager::class.java)
                 cm?.setPrimaryClip(ClipData.newPlainText("VPN Exit IP", ip))
                 scope.launch { services.tipNotifier.show("Copied exit IP") }
+            },
+        )
+
+        // Monthly Data Usage Card (physical WAN RX + TX; sampled only while visible)
+        val usageLifecycle = LocalLifecycleOwner.current
+        var monthlyUsage by remember {
+            mutableStateOf(MonthlyDataUsageSnapshot(yearMonth = MonthlyDataUsageStore.currentYearMonth()))
+        }
+        LaunchedEffect(usageLifecycle, state.isRunning, state.isRootMode) {
+            usageLifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                monthlyUsage = withContext(Dispatchers.IO) {
+                    MonthlyDataUsageStore.sampleAndPersist(context, allowRootFallback = state.isRootMode)
+                }
+                if (state.isRunning) {
+                    while (true) {
+                        delay(10_000L)
+                        monthlyUsage = withContext(Dispatchers.IO) {
+                            MonthlyDataUsageStore.sampleAndPersist(context, allowRootFallback = state.isRootMode)
+                        }
+                    }
+                }
+            }
+        }
+        MonthlyDataUsageCard(
+            backdrop = backdrop,
+            batterySaverEnabled = batterySaverEnabled,
+            usage = monthlyUsage,
+            onRefresh = {
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                scope.launch {
+                    monthlyUsage = withContext(Dispatchers.IO) {
+                        MonthlyDataUsageStore.sampleAndPersist(context, allowRootFallback = state.isRootMode)
+                    }
+                }
+            },
+            onReset = {
+                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                scope.launch {
+                    monthlyUsage = withContext(Dispatchers.IO) {
+                        MonthlyDataUsageStore.resetCurrentMonth(context, allowRootFallback = state.isRootMode)
+                    }
+                    services.tipNotifier.show("Reset monthly data usage")
+                }
             },
         )
 
@@ -1777,6 +1822,167 @@ private fun VpnExitIpCard(
                     color = if (!error.isNullOrBlank() && info == null && isConnected) colors.errorRed else colors.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MonthlyDataUsageCard(
+    backdrop: Backdrop?,
+    batterySaverEnabled: Boolean,
+    usage: MonthlyDataUsageSnapshot,
+    onRefresh: () -> Unit,
+    onReset: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = LocalVlessColors.current
+    val total = usage.totalBytes
+    val mobileFraction = if (total > 0L) (usage.mobileTotalBytes.toFloat() / total.toFloat()).coerceIn(0f, 1f) else 0f
+    val wifiFraction = if (total > 0L) (usage.wifiTotalBytes.toFloat() / total.toFloat()).coerceIn(0f, 1f) else 0f
+
+    LiquidGlassSurface(
+        shape = RoundedCornerShape(22.dp),
+        backdrop = backdrop,
+        blurRadius = 22.dp,
+        containerColor = colors.surfaceContainer,
+        glassAlpha = 0.88f,
+        batterySaverEnabled = batterySaverEnabled,
+        modifier = modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 13.dp),
+            verticalArrangement = Arrangement.spacedBy(9.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = "MONTHLY DATA · ${MonthlyDataUsageStore.formatMonthLabel(usage.yearMonth)}",
+                        style = MaterialTheme.typography.labelMedium.copy(fontSize = 10.sp),
+                        color = colors.outline,
+                    )
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(colors.onSurface.copy(alpha = 0.08f))
+                            .padding(horizontal = 5.dp, vertical = 1.5.dp),
+                    ) {
+                        Text(
+                            text = "PHY WAN",
+                            style = VlessMonoStyle.copy(fontSize = 8.5.sp, fontWeight = FontWeight.SemiBold),
+                            color = colors.onSurfaceVariant,
+                        )
+                    }
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(colors.surfaceContainerHigh)
+                            .clickable(onClick = onReset)
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                    ) {
+                        Text(
+                            text = "Reset",
+                            style = VlessMonoStyle.copy(fontSize = 9.5.sp, fontWeight = FontWeight.Medium),
+                            color = colors.onSurfaceVariant,
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(26.dp)
+                            .clip(CircleShape)
+                            .background(colors.surfaceContainerHigh)
+                            .clickable(onClick = onRefresh),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            painter = rememberSymbolPainter(MiuixIcons.Symbol.Refresh),
+                            contentDescription = "Refresh monthly usage",
+                            tint = colors.onSurface,
+                            modifier = Modifier.size(13.dp),
+                        )
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.Bottom,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = MonthlyDataUsageStore.formatBytes(total),
+                    style = VlessMonoStyle.copy(fontSize = 20.sp, fontWeight = FontWeight.SemiBold),
+                    color = colors.onSurface,
+                    maxLines = 1,
+                )
+                Text(
+                    text = "↓ ${MonthlyDataUsageStore.formatBytes(usage.totalRxBytes)}  ↑ ${MonthlyDataUsageStore.formatBytes(usage.totalTxBytes)}",
+                    style = VlessMonoStyle.copy(fontSize = 11.sp),
+                    color = colors.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+
+            // Crisp monochrome Mobile vs Wi-Fi proportion bar
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(4.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(colors.hairlineDivider),
+            ) {
+                if (mobileFraction > 0f) {
+                    Box(
+                        modifier = Modifier
+                            .weight(mobileFraction.coerceAtLeast(0.01f))
+                            .height(4.dp)
+                            .background(colors.onSurface),
+                    )
+                }
+                if (wifiFraction > 0f) {
+                    Box(
+                        modifier = Modifier
+                            .weight(wifiFraction.coerceAtLeast(0.01f))
+                            .height(4.dp)
+                            .background(colors.onSurfaceVariant.copy(alpha = 0.55f)),
+                    )
+                }
+                if (total <= 0L) {
+                    Spacer(modifier = Modifier.weight(1f))
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "Mobile ${MonthlyDataUsageStore.formatBytes(usage.mobileTotalBytes)}",
+                    style = VlessMonoStyle.copy(fontSize = 10.5.sp),
+                    color = colors.onSurface,
+                )
+                Text(
+                    text = "Wi-Fi ${MonthlyDataUsageStore.formatBytes(usage.wifiTotalBytes)}",
+                    style = VlessMonoStyle.copy(fontSize = 10.5.sp),
+                    color = colors.onSurfaceVariant,
                 )
             }
         }

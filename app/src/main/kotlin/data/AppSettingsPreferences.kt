@@ -245,6 +245,10 @@ internal class AppSettingsPreferences(
                 KeyEnableRootLowLatencyTcp,
                 defaults.enableRootLowLatencyTcp,
             ),
+            enableRootThermalSaver = preferences.getBoolean(
+                KeyEnableRootThermalSaver,
+                defaults.enableRootThermalSaver,
+            ),
             enableRootFakeIcmp = preferences.getBoolean(
                 KeyEnableRootFakeIcmp,
                 defaults.enableRootFakeIcmp,
@@ -256,6 +260,10 @@ internal class AppSettingsPreferences(
             enableNormalVpnCoexistence = preferences.getBoolean(
                 KeyEnableNormalVpnCoexistence,
                 defaults.enableNormalVpnCoexistence,
+            ),
+            enableNetMergeCoexistence = preferences.getBoolean(
+                KeyEnableNetMergeCoexistence,
+                defaults.enableNetMergeCoexistence,
             ),
             normalVpnBypassPackages = preferences.getStringList(
                 KeyNormalVpnBypassPackages,
@@ -392,9 +400,11 @@ internal class AppSettingsPreferences(
             .putBoolean(KeyEnableRootEbpfDirectCidrBypass, state.enableRootEbpfDirectCidrBypass)
             .putBoolean(KeyEnableRootDeepSleep, state.enableRootDeepSleep)
             .putBoolean(KeyEnableRootLowLatencyTcp, state.enableRootLowLatencyTcp)
+            .putBoolean(KeyEnableRootThermalSaver, state.enableRootThermalSaver)
             .putBoolean(KeyEnableRootFakeIcmp, state.enableRootFakeIcmp)
             .putBoolean(KeyEnableRootIpv6Disabler, state.enableRootIpv6Disabler)
             .putBoolean(KeyEnableNormalVpnCoexistence, state.enableNormalVpnCoexistence)
+            .putBoolean(KeyEnableNetMergeCoexistence, state.enableNetMergeCoexistence)
             .putStringList(KeyNormalVpnBypassPackages, state.normalVpnBypassPackages)
             .putBoolean(KeyEnableMobileKeepAlive, state.enableMobileKeepAlive)
             .putInt(KeyMobileKeepAliveMode, state.mobileKeepAliveMode)
@@ -630,9 +640,11 @@ private const val KeyEnableRootEbpfRules = "enable_root_ebpf_rules"
 private const val KeyEnableRootEbpfDirectCidrBypass = "enable_root_ebpf_direct_cidr_bypass"
 private const val KeyEnableRootDeepSleep = "enable_root_deep_sleep"
 private const val KeyEnableRootLowLatencyTcp = "enable_root_low_latency_tcp"
+private const val KeyEnableRootThermalSaver = "enable_root_thermal_saver"
 private const val KeyEnableRootFakeIcmp = "enable_root_fake_icmp"
 private const val KeyEnableRootIpv6Disabler = "enable_root_ipv6_disabler"
 private const val KeyEnableNormalVpnCoexistence = "enable_normal_vpn_coexistence"
+private const val KeyEnableNetMergeCoexistence = "enable_net_merge_coexistence"
 private const val KeyNormalVpnBypassPackages = "normal_vpn_bypass_packages"
 private const val KeyEnableMobileKeepAlive = "enable_mobile_keep_alive"
 private const val KeyMobileKeepAliveMode = "mobile_keep_alive_mode"
