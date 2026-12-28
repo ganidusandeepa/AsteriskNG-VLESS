@@ -138,7 +138,6 @@ data class AppState(
     val enableRootEbpfDirectCidrBypass: Boolean = false,
     val enableRootDeepSleep: Boolean = true,
     val enableRootLowLatencyTcp: Boolean = false,
-    val enableRootThermalSaver: Boolean = false,
     val enableRootFakeIcmp: Boolean = false,
     val enableRootIpv6Disabler: Boolean = false,
     val enableNormalVpnCoexistence: Boolean = true,

@@ -582,22 +582,7 @@ private fun KernelPacketTopologyCard(
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalVlessColors.current
-    val animateFlow = isRunning && !batterySaverEnabled
-    val packetProgress = if (animateFlow) {
-        val infinite = rememberInfiniteTransition(label = "routing-topology-flow")
-        val value by infinite.animateFloat(
-            initialValue = 0f,
-            targetValue = 1f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 1_800, easing = LinearEasing),
-                repeatMode = RepeatMode.Restart,
-            ),
-            label = "routing-packet-progress",
-        )
-        value
-    } else {
-        -1f
-    }
+    val packetProgress = if (isRunning) 0.5f else -1f
 
     Column(
         modifier = modifier

@@ -121,7 +121,6 @@ fun VlessSettingsScreen(
         controller.checkRootStatus()
         controller.refreshNormalVpnStatus()
         controller.refreshLowLatencyTcpStatus()
-        controller.refreshThermalStatus()
     }
 
     Column(
@@ -360,39 +359,6 @@ fun VlessSettingsScreen(
                                 throw e
                             } catch (t: Throwable) {
                                 services.tipNotifier.show(t.message ?: "TCP tuning failed")
-                            }
-                        }
-                    },
-                )
-                SettingsInsetDivider()
-                val thermal = state.thermalStatus
-                val tempLabel = thermal.batteryTempCelsius?.let { " · Battery ${"%.1f".format(it)}°C" }.orEmpty()
-                val thermalSubtitle = when {
-                    thermal.error != null -> "Root error: ${thermal.error}"
-                    state.thermalSaverEnabled -> "Active: low zram/flush/stat wakeups$tempLabel"
-                    else -> "Safe reversible low-heat sysctls$tempLabel"
-                }
-                SettingsSwitchRow(
-                    symbol = MiuixIcons.Symbol.BatteryPowerSavingMode,
-                    badgeColor = colors.onSurface,
-                    title = "Cool & Low-Heat Mode (Root)",
-                    subtitle = thermalSubtitle,
-                    checked = state.thermalSaverEnabled,
-                    onCheckedChange = { enabled ->
-                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        scope.launch {
-                            try {
-                                val res = controller.setRootThermalSaver(enabled)
-                                val msg = when {
-                                    res.error != null -> res.error
-                                    enabled -> "Applied ${res.appliedCount} low-heat sysctls"
-                                    else -> "Restored default kernel thermal/VM settings"
-                                }
-                                services.tipNotifier.show(msg)
-                            } catch (e: kotlinx.coroutines.CancellationException) {
-                                throw e
-                            } catch (t: Throwable) {
-                                services.tipNotifier.show(t.message ?: "Thermal tuning failed")
                             }
                         }
                     },

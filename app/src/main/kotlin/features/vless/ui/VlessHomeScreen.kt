@@ -150,7 +150,6 @@ fun VlessHomeScreen(
     var rimSweepTrigger by remember { mutableIntStateOf(0) }
     var heroPingResult by remember { mutableStateOf<ProxyServerLatencyTestResult?>(null) }
     var isTestingLatency by remember { mutableStateOf(false) }
-    var sessionSeconds by remember { mutableLongStateOf(0L) }
     var exitIpInfo by remember { mutableStateOf<VpnExitIpInfo?>(null) }
     var isFetchingExitIp by remember { mutableStateOf(false) }
     var exitIpError by remember { mutableStateOf<String?>(null) }
@@ -222,18 +221,6 @@ fun VlessHomeScreen(
             exitIpError = t.message?.take(48) ?: "Lookup failed"
         } finally {
             isFetchingExitIp = false
-        }
-    }
-
-    // Session timer runs strictly when connected (1x/sec), 0 timers when disconnected
-    LaunchedEffect(state.isRunning) {
-        if (!state.isRunning) {
-            sessionSeconds = 0L
-            return@LaunchedEffect
-        }
-        while (state.isRunning) {
-            delay(1_000L)
-            sessionSeconds += 1L
         }
     }
 
@@ -465,12 +452,13 @@ fun VlessHomeScreen(
                             val orbComp by rememberLottieComposition(
                                 LottieCompositionSpec.RawRes(R.raw.anim_vpn_orbit),
                             )
-                            val orbPlaying = (state.isRunning || isConnecting) && !batterySaverEnabled
+                            // Animate only during handshake so connected idle state renders at 0 FPS (lower GPU/heat).
+                            val orbPlaying = isConnecting && !batterySaverEnabled
                             val orbProgress by animateLottieCompositionAsState(
                                 composition = orbComp,
                                 isPlaying = orbPlaying,
                                 iterations = LottieConstants.IterateForever,
-                                speed = if (isConnecting) 1.65f else 0.9f,
+                                speed = 1.65f,
                             )
                             Box(
                                 modifier = Modifier.size(46.dp),
@@ -479,7 +467,7 @@ fun VlessHomeScreen(
                                 if (orbComp != null) {
                                     LottieAnimation(
                                         composition = orbComp,
-                                        progress = { if (orbPlaying) orbProgress else 0.28f },
+                                        progress = { if (orbPlaying) orbProgress else if (state.isRunning) 0.5f else 0.28f },
                                         modifier = Modifier.fillMaxSize(),
                                     )
                                 } else {
@@ -531,9 +519,8 @@ fun VlessHomeScreen(
                                     color = colors.onSurfaceVariant,
                                 )
                                 if (state.isRunning) {
-                                    Text(
-                                        text = formatDurationHms(sessionSeconds),
-                                        style = VlessMonoStyle.copy(fontSize = 11.5.sp, fontWeight = FontWeight.Medium),
+                                    SessionTimerText(
+                                        isRunning = true,
                                         color = colors.onSurfaceVariant,
                                     )
                                 } else {
@@ -738,14 +725,6 @@ fun VlessHomeScreen(
             usageLifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
                 monthlyUsage = withContext(Dispatchers.IO) {
                     MonthlyDataUsageStore.sampleAndPersist(context, allowRootFallback = state.isRootMode)
-                }
-                if (state.isRunning) {
-                    while (true) {
-                        delay(10_000L)
-                        monthlyUsage = withContext(Dispatchers.IO) {
-                            MonthlyDataUsageStore.sampleAndPersist(context, allowRootFallback = state.isRootMode)
-                        }
-                    }
                 }
             }
         }
@@ -1154,38 +1133,16 @@ fun VlessHomeScreen(
                         ),
                     contentAlignment = Alignment.Center,
                 ) {
-                    if (kaConfig.enabled && !batterySaverEnabled) {
-                        val kaComp by rememberLottieComposition(
-                            LottieCompositionSpec.RawRes(R.raw.anim_keepalive_pulse),
-                        )
-                        val kaProgress by animateLottieCompositionAsState(
-                            composition = kaComp,
-                            isPlaying = true,
-                            iterations = LottieConstants.IterateForever,
-                            speed = if (kaStatus.waitingForCellular) 0.55f else 1.0f,
-                        )
-                        if (kaComp != null) {
-                            LottieAnimation(
-                                composition = kaComp,
-                                progress = { kaProgress },
-                                modifier = Modifier.size(26.dp),
-                            )
-                        } else {
-                            Icon(
-                                painter = rememberSymbolPainter(MiuixIcons.Symbol.Activity),
-                                contentDescription = null,
-                                tint = colors.rootBlue,
-                                modifier = Modifier.size(15.dp),
-                            )
-                        }
-                    } else {
-                        Icon(
-                            painter = rememberSymbolPainter(MiuixIcons.Symbol.Activity),
-                            contentDescription = null,
-                            tint = if (kaConfig.enabled) colors.rootBlue else colors.onSurfaceVariant,
-                            modifier = Modifier.size(15.dp),
-                        )
-                    }
+                    Icon(
+                        painter = rememberSymbolPainter(MiuixIcons.Symbol.Activity),
+                        contentDescription = null,
+                        tint = when {
+                            kaConfig.enabled && !kaStatus.waitingForCellular -> colors.connectedEmerald
+                            kaConfig.enabled -> colors.rootBlue
+                            else -> colors.onSurfaceVariant
+                        },
+                        modifier = Modifier.size(16.dp),
+                    )
                 }
 
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -1460,6 +1417,26 @@ private fun RootTransportMode.shortLabel(): String {
     }
 }
 
+@Composable
+private fun SessionTimerText(
+    isRunning: Boolean,
+    color: Color,
+) {
+    var sessionSeconds by remember(isRunning) { mutableLongStateOf(0L) }
+    LaunchedEffect(isRunning) {
+        if (!isRunning) return@LaunchedEffect
+        while (true) {
+            delay(1_000L)
+            sessionSeconds += 1L
+        }
+    }
+    Text(
+        text = formatDurationHms(sessionSeconds),
+        style = VlessMonoStyle.copy(fontSize = 11.5.sp, fontWeight = FontWeight.Medium),
+        color = color,
+    )
+}
+
 private fun formatDurationHms(totalSeconds: Long): String {
     val h = totalSeconds / 3600
     val m = (totalSeconds % 3600) / 60
@@ -1499,7 +1476,7 @@ private fun ThroughputSparkline(
     val colors = LocalVlessColors.current
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    val maxSamples = 24
+    val maxSamples = 20
     val samples = remember { mutableStateListOf<Float>() }
     var currentMbps by remember { mutableStateOf(0f) }
     var sampleUnavailable by remember { mutableStateOf(false) }
@@ -1519,7 +1496,8 @@ private fun ThroughputSparkline(
                     PhysicalThroughputSampler.readPhysicalRxBytes(
                         hasActiveVpn = hasActiveVpn,
                         isWifiActive = isWifiActive,
-                        isRootMode = isRootMode,
+                        // Never spawn a root shell inside a repeating UI polling loop (saves CPU/heat).
+                        isRootMode = false,
                     )
                 }
             }
@@ -1527,7 +1505,7 @@ private fun ThroughputSparkline(
             var lastTimeMs = System.currentTimeMillis()
             sampleUnavailable = lastBytes < 0L
             while (true) {
-                delay(1_500L)
+                delay(3_000L)
                 val nowBytes = readSample()
                 val nowTimeMs = System.currentTimeMillis()
                 sampleUnavailable = nowBytes < 0L

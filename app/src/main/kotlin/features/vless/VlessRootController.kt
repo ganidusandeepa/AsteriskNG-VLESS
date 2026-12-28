@@ -24,8 +24,6 @@ import engine.root.coexistence.ActiveNormalVpnSnapshot
 import engine.root.coexistence.NormalVpnCoexistence
 import engine.root.tuning.RootLowLatencyStatus
 import engine.root.tuning.RootLowLatencyTuner
-import engine.root.tuning.RootThermalSaver
-import engine.root.tuning.RootThermalStatus
 import features.proxy.server.usecase.ProxyServerImportResult
 import features.proxy.server.usecase.withImportedProxyServers
 import features.settings.usecase.RootBootScriptUseCase
@@ -51,8 +49,6 @@ internal data class VlessRootUiState(
     val lowBatteryModeEnabled: Boolean,
     val lowLatencyTcpEnabled: Boolean,
     val lowLatencyTcpStatus: RootLowLatencyStatus,
-    val thermalSaverEnabled: Boolean,
-    val thermalStatus: RootThermalStatus,
     val normalVpnCoexistenceEnabled: Boolean,
     val netMergeCoexistenceEnabled: Boolean,
     val normalVpnBypassPackages: List<String>,
@@ -78,25 +74,18 @@ internal class VlessRootController(
 ) {
     private val appContext = context.applicationContext
     private val lowLatencyTuner = RootLowLatencyTuner(appContext)
-    private val thermalSaver = RootThermalSaver(appContext)
     private val rootAvailableState = MutableStateFlow<Boolean?>(null)
     private val lowLatencyStatusState = MutableStateFlow(RootLowLatencyStatus())
-    private val thermalStatusState = MutableStateFlow(RootThermalStatus())
     private val activeNormalVpnState = MutableStateFlow(NormalVpnCoexistence.detectActiveNormalVpn(appContext))
     private val lastErrorState = MutableStateFlow<String?>(null)
-
-    private val tunerStatusFlow = combine(
-        lowLatencyStatusState,
-        thermalStatusState,
-    ) { tcp, thermal -> tcp to thermal }
 
     val uiState: StateFlow<VlessRootUiState> = combine(
         stateStore.state,
         rootAvailableState,
-        tunerStatusFlow,
+        lowLatencyStatusState,
         activeNormalVpnState,
         lastErrorState,
-    ) { appState, rootAvailable, (lowLatencyStatus, thermalStatus), activeNormalVpn, lastError ->
+    ) { appState, rootAvailable, lowLatencyStatus, activeNormalVpn, lastError ->
         val vlessServers = appState.proxyServers.mapNotNull { serverState ->
             serverState.toVlessNodeSummaryOrNull(appState.selectedProxyServerId)
         }
@@ -111,8 +100,6 @@ internal class VlessRootController(
             lowBatteryModeEnabled = appState.enableRootDeepSleep && !appState.enableTrafficStatsNotification,
             lowLatencyTcpEnabled = appState.enableRootLowLatencyTcp,
             lowLatencyTcpStatus = lowLatencyStatus,
-            thermalSaverEnabled = appState.enableRootThermalSaver,
-            thermalStatus = thermalStatus,
             normalVpnCoexistenceEnabled = appState.enableNormalVpnCoexistence,
             netMergeCoexistenceEnabled = appState.enableNetMergeCoexistence,
             normalVpnBypassPackages = appState.normalVpnBypassPackages,
@@ -140,8 +127,6 @@ internal class VlessRootController(
             lowBatteryModeEnabled = appState.enableRootDeepSleep && !appState.enableTrafficStatsNotification,
             lowLatencyTcpEnabled = appState.enableRootLowLatencyTcp,
             lowLatencyTcpStatus = lowLatencyStatusState.value,
-            thermalSaverEnabled = appState.enableRootThermalSaver,
-            thermalStatus = thermalStatusState.value,
             normalVpnCoexistenceEnabled = appState.enableNormalVpnCoexistence,
             netMergeCoexistenceEnabled = appState.enableNetMergeCoexistence,
             normalVpnBypassPackages = appState.normalVpnBypassPackages,
@@ -174,26 +159,6 @@ internal class VlessRootController(
         stateStore.update { current ->
             val persisted = if (enabled) status.error == null else false
             current.copy(enableRootLowLatencyTcp = persisted)
-        }
-        return status
-    }
-
-    suspend fun refreshThermalStatus(): RootThermalStatus {
-        return thermalSaver.probeCurrent().also { status ->
-            thermalStatusState.value = status
-        }
-    }
-
-    suspend fun setRootThermalSaver(enabled: Boolean): RootThermalStatus {
-        val status = if (enabled) {
-            thermalSaver.apply()
-        } else {
-            thermalSaver.restore()
-        }
-        thermalStatusState.value = status
-        stateStore.update { current ->
-            val persisted = if (enabled) status.error == null else false
-            current.copy(enableRootThermalSaver = persisted)
         }
         return status
     }
@@ -334,14 +299,10 @@ internal class VlessRootController(
     private suspend fun applyLowLatencyIfEnabled(state: AppState, result: ProxyServiceResult) {
         if (result is ProxyServiceResult.Success &&
             result.proxyRunning &&
-            state.runMode.isRootRunMode()
+            state.runMode.isRootRunMode() &&
+            state.enableRootLowLatencyTcp
         ) {
-            if (state.enableRootLowLatencyTcp) {
-                lowLatencyStatusState.value = lowLatencyTuner.apply()
-            }
-            if (state.enableRootThermalSaver) {
-                thermalStatusState.value = thermalSaver.apply()
-            }
+            lowLatencyStatusState.value = lowLatencyTuner.apply()
         }
     }
 
