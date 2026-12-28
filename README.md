@@ -1,11 +1,15 @@
 # AsteriskNG VLESS (`arm64-v8a`)
 
 Root-first VLESS Android client based on AsteriskNG (**full source code on the [`main`](../../tree/main) branch**), featuring:
-- **Config Delete, TLS Cert Pin Fetcher, Monthly Data Usage, Root Thermal Saver & NetMerge Coexistence**
+- **App-Level Heat Fixes (0 FPS Idle + Reduced Wakeups)**
+  - Stopped 3 continuous 120Hz idle animations: Hero Lottie orb now plays only while connecting (`0 FPS` idle when connected), Keep-Alive card Lottie replaced with a static icon, and Routing `Kernel Packet Topology` flow is static while resting
+  - Isolated the 1-second session timer into `SessionTimerText` so it no longer recomposes the entire Home screen every second
+  - Removed the 10s `SharedPreferences` write loop in `MonthlyDataUsageCard` (now samples once on `ON_START`, connect/disconnect, and manual Refresh) and slowed `ThroughputSparkline` polling from `1.5s` → `3s` with no root-shell spawning in the loop
+  - Removed the `RootThermalSaver` kernel sysctl module (only fixes real heat inside AsteriskNG itself)
+- **Config Delete, TLS Cert Pin Fetcher, Monthly Data Usage & NetMerge Coexistence**
   - **Config Delete:** Delete icon + AMOLED confirmation dialog in **Nodes** (`deleteServer()` disconnects cleanly first if removing the active running profile)
   - **Fetch Certificate Fingerprint (`pcs` SHA-256):** one-tap **Fetch Cert Pin (SHA-256)** in both the **Import VLESS URI** sheet and full TLS node editor (`TlsCertFingerprintFetcher`), automatically updating `&pcs=<sha256>` and stripping legacy `allowInsecure` flags
   - **Monthly Data Usage Card (Home):** persistent whole-month physical WAN `RX + TX` card (`MonthlyDataUsageStore`, excludes `tun*`/`v4-*`/`lo`/`wg*`/`ims`, reboot-safe monotonic deltas, month rollover, Mobile vs Wi-Fi hairline bar, `Reset` / refresh, zero background polling)
-  - **Cool & Low-Heat Mode (Root):** opt-in reversible root-only VM/scheduler sysctl tuner (`RootThermalSaver`: `vm.stat_interval`, `vm.dirty_writeback_centisecs`, `vm.swappiness`, `kernel.sched_schedstats` backed up to `filesDir/root_thermal_orig.kv`) with live battery temperature in °C; never disables Android thermal protection
   - **NetMerge FOSS Coexistence (`org.netmerge.android`):** detects `org.netmerge.android` and automatically bypasses its UID alongside `tun+` ignore and `SO_MARK=0x20000` so NetMerge Wi-Fi + Cellular bonding works cleanly with AsteriskNG Root mode
 - **Ultra-Low-Battery Rust Daemon Optimizations (`libasterisk_keepalive.so`)** — `/proc/net/dev` active-traffic skip (skips periodic pulses when physical cellular `rmnet*`/`ccmni*` already moved `>= 8 KB`), zero-wakeup Wi-Fi / no-cellular standby via Linux `NETLINK_ROUTE` (`RTMGRP_LINK | RTMGRP_IPV4_IFADDR | RTMGRP_IPV6_IFADDR` with `poll(..., -1)`), and HTTP/TLS persistent socket reuse (`ReusablePulseClient`) during short intervals (`<= 60s`) with bounded `Content-Length`/chunked framing and redundant `status.json` flash-write suppression
 - **Hutch LK HTTP 403 Fix** — omits `Range`, `?r=<nonce>`, and foreign `Referer` headers on Hutch/Custom targets, adds `Accept-Language` + `Sec-Fetch-*` headers, retries once cleanly on `403`, and treats WAF `403`/`405` on Custom endpoints as live bearer checks so keep-alive stops failing or hammering the WAF
@@ -26,14 +30,14 @@ Root-first VLESS Android client based on AsteriskNG (**full source code on the [
 - **VLESS Importer Auto-Conversion** — automatically strips legacy `insecure=1` / `allowInsecure=1` flags and infers `verifyPeerCertByName` (`vcn=<host>`) when `sni` differs from the server/WS host (preserving any explicit `pcs` pin)
 - **Pure AMOLED `#000000` / `#FFFFFF` Stitch UI** — zero navy/blue tints or radial glow blobs; vivid colors (`#22C55E`, `#F59E0B`, `#EF4444`) strictly for semantic live status
 - **Draggable Liquid Glass Dock + Optical Refraction Lens** — horizontal drag-to-scrub with rubber-band edges, slot haptic ticks, droplet velocity stretch, and hardened API 33+ AGSL refraction shader (`0 FPS` idle, Battery Saver safe)
-- **Live Stitch Vector Telemetry & Lottie Animations** — physical WAN RX throughput sparkline, 14-sample Keep-Alive stability bars + `% LOSS`, 4-bar node signal strength indicators, animated `Kernel Packet Topology`, and monochrome Lottie animations
+- **Live Stitch Vector Telemetry & Lottie Animations** — physical WAN RX throughput sparkline, 14-sample Keep-Alive stability bars + `% LOSS`, 4-bar node signal strength indicators, static low-power `Kernel Packet Topology`, and monochrome Lottie animations
 - **Rust Keep-Alive Root Daemon (`libasterisk_keepalive.so`)** — `SO_BINDTODEVICE` on cellular, `rustls` + `ring`, Ookla/Fast.com live discovery, HTTP/HTTPS `Range` GET bursts, automatic fallback to hardened foreground service on unrooted phones
 - **R8-minified, resource-shrunk `arm64-v8a` release build** (signed with debug keystore for direct Android install)
 
 ## Download & Install
-- **APK:** [`AsteriskNG-arm64-v8a-release.apk`](./AsteriskNG-arm64-v8a-release.apk) (`arm64-v8a` only, `24.82 MiB` / `26,024,618` bytes)
-- **SHA-256:** `683fdfeebcc14529559019bf4f2983c4e6f74a7d6e5f6f0534c6a3820a366203`
+- **APK:** [`AsteriskNG-arm64-v8a-release.apk`](./AsteriskNG-arm64-v8a-release.apk) (`arm64-v8a` only, `24.81 MiB` / `26,020,222` bytes)
+- **SHA-256:** `b64def468b6d8bdc3b01324637670f83d680359077a7c4fea30dac1be21cdff0`
 - **Source Code:** [`main` branch](../../tree/main)
-- **Tests / Lint:** 16/16 Rust tests, 52/52 Android unit tests, 0 lint errors
+- **Tests / Lint:** 16/16 Rust tests, 49/49 Android unit tests, 0 lint errors
 
 > **Note on TLS / `allowInsecure`:** Bundled Xray-core v26.12.25 permanently removed `"allowInsecure": true`. Legacy `insecure=1` / `allowInsecure=1` VLESS links now auto-convert on import using `verifyPeerCertByName` (`vcn`) when `sni != host`; if a server uses a **self-signed** certificate, add `&pcs=<SHA256_HEX>` for certificate pinning.
