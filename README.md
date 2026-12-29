@@ -1,6 +1,14 @@
 # AsteriskNG VLESS (`arm64-v8a`)
 
 Root-first VLESS Android client based on AsteriskNG (**full source code on the [`main`](../../tree/main) branch**), featuring:
+- **Security Hardening, Keep-Alive Backoff, VPN DNS Fix, Usage Fallback & Root Hotspot/USB VPN Sharing**
+  - **Random Local Proxy Password (`LocalProxyCredentials`):** fresh installs auto-generate a 20-char unambiguous password, and `localProxyListenAllInterfaces` requires credentials before binding off loopback
+  - **Certificate Trust Confirmation (`TrustCertificateDialog`):** shows the full SHA-256 fingerprint before pinning, warns if it differs from a saved pin, and skips pinning when Android already trusts the certificate
+  - **Subscription Deep-Link Confirmation (`MainActivity`):** prompts with the subscription name and URL before saving/fetching links opened from web pages
+  - **Keep-Alive Backoff & Low-Power Defaults:** universal 5-minute (`300s`) screen-off interval, exponential failure backoff (`nextKeepAliveDelaySeconds`), `hasRecentMobileTraffic()`, **Low Power** preset, and lighter defaults (`60s` / `1 KB` `PingOnly`)
+  - **Non-Root VPN DNS Fix (`VpnDefaults` / `XrayDnsConfig`):** uses in-tunnel DNS `172.19.0.2` (with `8.8.8.8` upstream fallback) so Android stops upgrading lookups to blocked DoQ/UDP-443
+  - **Android 12+ `TrafficStats` Fallback & Source Tracking:** `MonthlyDataUsageStore` falls back to per-interface `TrafficStats` when `/proc/net/dev` is restricted and resets its baseline if the counter source changes (no fake spikes)
+  - **Root VPN Sharing (Hotspot & USB):** dedicated **VPN Sharing (Root Hotspot & USB)** section in Settings backed by `asteriskd`'s `hotspotInterfaces` (`Wi-Fi Hotspot`, `USB Tethering`, `Bluetooth Tethering`, `Ethernet Sharing`)
 - **Xray-core Low-Heat / Full-Speed Config Optimization** — `Full-Speed Direct Preset` now disables per-connection HTTP/TLS/QUIC `sniffing` on global routing, enables `serveStale` DNS, and disables redundant `parallelQuery` DNS alongside `Mux` off, `accessLog` off, `stats` API off, and `coreLogLevel = 4`; added a manual **Packet Sniffing** toggle under **Power & Throughput** (`AndroidLibXrayLite` `v26.12.25` & `hev-socks5-tunnel` `2.21.0` confirmed latest upstream)
 - **App-Level Heat Fixes (0 FPS Idle + Reduced Wakeups)**
   - Stopped 3 continuous 120Hz idle animations: Hero Lottie orb now plays only while connecting (`0 FPS` idle when connected), Keep-Alive card Lottie replaced with a static icon, and Routing `Kernel Packet Topology` flow is static while resting
@@ -20,7 +28,7 @@ Root-first VLESS Android client based on AsteriskNG (**full source code on the [
 - **Opt-In Reversible Root Low-Latency TCP Tuner (`RootLowLatencyTuner`)** — Settings → Power & Throughput → **Low-Latency TCP (BBR)**: strictly ROOT-only allowlisted sysctl tuning (`bbr`, `fq`, `tcp_slow_start_after_idle=0`, `tcp_fastopen=3`, `tcp_mtu_probing=1`, `tcp_notsent_lowat=131072`, 16 MB buffers, SACK/window scaling/timestamps) with backup & restore in `filesDir/root_tcp_orig.kv`
 - **Physical WAN Throughput Fix (`PhysicalThroughputSampler`)** — replaced `TrafficStats.getTotalRxBytes()` (which double/triple-counts `rmnet_data0` + `tun0` + `v4-rmnet*`) with physical WAN interface sampling from `/proc/net/dev` (or `TrafficStats.getMobileRxBytes()` on cellular VPN), refusing to show fake doubled speeds under Wi-Fi VPNs
 - **Re-Malwack / Hosts-Block DNS Bypass (`libasterisk_keepalive.so`)** — filters `/system/etc/hosts` sinkhole IPs (`0.0.0.0`, `127.0.0.1`, `::`, `::1`, IPv4-mapped), automatically resolves via direct RFC 1035 UDP/53 (Android cellular `LinkProperties.dnsServers` first, then `1.1.1.1` / `8.8.8.8` / `9.9.9.9` bound via `SO_BINDTODEVICE` + `SO_MARK=0x20000`), and falls back to literal-IP DoH (`1.1.1.1` / `8.8.8.8`) if UDP/53 is blocked
-- **Hutch LK Keep-Alive Preset** — one-tap carrier preset (`https://oneapp.hutch.lk/`, `5s` screen-on / `5m` screen-off, `16 KB`, `Mobile Data Only`) added to **Mobile Keep-Alive → Carrier Presets**
+- **Hutch LK Keep-Alive Preset** — one-tap carrier preset (`https://oneapp.hutch.lk/`, `5s` screen-on / `5m` screen-off, `1 KB`, `Mobile Data Only`) added to **Mobile Keep-Alive → Carrier Presets**
 - **Full UI / Button Audit Fixes** — guarded dock drag zero-width `NaN` edge case, moved Keep-Alive config writes off the main thread with `@Synchronized` tmp-file safety, made the **Import VLESS URI** sheet scrollable, added empty-search feedback and atomic `toggleAppSplitKey()` in **Routing**
 - **Surfshark / Normal VPN Chaining Fix (`RootVpnProtectMark`)** — injects Android's `PROTECTED_FROM_VPN` mark (`0x20000` / `131072`) onto root-mode Xray outbound sockets when `Normal VPN Coexistence` is ON so Xray's upstream VLESS connection never loops back into `tun0`
 - **Rust Keep-Alive Timeout Fix (`libasterisk_keepalive.so`)** — filters out `fe80::` link-local/IMS interfaces, ranks cellular candidates via `/proc/net/route` + `v4-rmnet*` (464XLAT), sets `SO_MARK = 0x20000`, tries multiple IPv4/IPv6 addresses and cellular interfaces with unbound default fallback, and falls back from HTTPS to HTTP on Ookla TLS failures
@@ -36,9 +44,9 @@ Root-first VLESS Android client based on AsteriskNG (**full source code on the [
 - **R8-minified, resource-shrunk `arm64-v8a` release build** (signed with debug keystore for direct Android install)
 
 ## Download & Install
-- **APK:** [`AsteriskNG-arm64-v8a-release.apk`](./AsteriskNG-arm64-v8a-release.apk) (`arm64-v8a` only, `24.81 MiB` / `26,020,402` bytes)
-- **SHA-256:** `851626d08672774364f1628761f8f1e98842f4c85b36e8df9bb6ba36fae78d63`
+- **APK:** [`AsteriskNG-arm64-v8a-release.apk`](./AsteriskNG-arm64-v8a-release.apk) (`arm64-v8a` only, `24.82 MiB` / `26,028,054` bytes)
+- **SHA-256:** `83cbde7d3696213b14194b2c610feca763fc2e9f310456e553be6c558480de5d`
 - **Source Code:** [`main` branch](../../tree/main)
-- **Tests / Lint:** 16/16 Rust tests, 49/49 Android unit tests, 0 lint errors
+- **Tests / Lint:** 16/16 Rust tests, 60/60 Android unit tests, 0 lint errors
 
 > **Note on TLS / `allowInsecure`:** Bundled Xray-core v26.12.25 permanently removed `"allowInsecure": true`. Legacy `insecure=1` / `allowInsecure=1` VLESS links now auto-convert on import using `verifyPeerCertByName` (`vcn`) when `sni != host`; if a server uses a **self-signed** certificate, add `&pcs=<SHA256_HEX>` for certificate pinning.
