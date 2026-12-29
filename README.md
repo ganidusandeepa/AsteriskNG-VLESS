@@ -1,6 +1,18 @@
 # AsteriskNG VLESS (`arm64-v8a`)
 
 Root-first VLESS Android client based on AsteriskNG (**full source code on the [`main`](../../tree/main) branch**), featuring:
+- **11 New Root & Non-Root Enhancements**
+  - **Connected Hotspot / USB Clients & Tether Traffic (`RootTetherInspector`):** on-demand Refresh under **Settings → VPN Sharing** reads `/proc/net/arp`, `dnsmasq.leases`, and `/proc/net/dev` (zero polling)
+  - **Per-Network Auto-Profiles (`NetworkAutoProfile`):** event-driven `ConnectivityManager.NetworkCallback` pauses on trusted Wi-Fi (optional SSID filter) and resumes on mobile data
+  - **Root Kill Switch (`RootKillSwitch`):** strictly ROOT-only reversible `iptables`/`ip6tables` chain `ASTERISK_KS` blocking cellular leaks while allowing `lo`, `tun+`, `asterisk0`, mark `0x20000`, own UID, private CIDRs, and DHCP
+  - **Root Boot Auto-Start & Quick Settings Tile Sync:** toggles `RootBootScriptUseCase` and broadcasts `QuickSettingsTileRefreshReceiver` directly from **Settings → Automation, Kill Switch & Failover**
+  - **Dual-SIM / Active Cellular Interface Picker:** picks `Auto` or an active cellular interface (`rmnet*`/`ccmni*`) passed as `preferred_iface=` to the rebuilt Rust keep-alive daemon
+  - **Auto-Failover / Smart Node Selector (`AutoFailoverHelper`):** ranks working nodes by latency, auto-selects fastest on `Test All` in **Nodes**, and retries the fastest fallback node on connect failure
+  - **Backup & Restore (JSON):** wired directly to `AppBackupUseCase` and `SettingsRestoreConfirmDialog` in **Settings → Backup & Restore**
+  - **Share / Export VLESS URI & QR Code:** pure-AMOLED QR modal next to Edit/Delete in **Nodes** with `generateQrCodeImageBitmap()`, Copy URI, and Android Share sheet
+  - **Non-Root Auto-Fallback Prompt:** banner on **Home** when Root mode is selected without root, offering 1-tap `Use VPN Mode`
+  - **Monthly Data Limit Alerts (`MonthlyDataCapAlert`):** clickable `Cap` badge (`Off`/`10`/`25`/`50`/`100`/`200 GB`) + progress bar on **Monthly Data Usage** card with one-shot `80%`/`100%` notifications
+  - **Non-Root / Local Proxy Share Card:** card on **Home** showing LAN/Hotspot `IP:Port`, username, show/hide password, Copy buttons, and loopback-only safety warning when unprotected
 - **Security Hardening, Keep-Alive Backoff, VPN DNS Fix, Usage Fallback & Root Hotspot/USB VPN Sharing**
   - **Random Local Proxy Password (`LocalProxyCredentials`):** fresh installs auto-generate a 20-char unambiguous password, and `localProxyListenAllInterfaces` requires credentials before binding off loopback
   - **Certificate Trust Confirmation (`TrustCertificateDialog`):** shows the full SHA-256 fingerprint before pinning, warns if it differs from a saved pin, and skips pinning when Android already trusts the certificate
@@ -44,9 +56,9 @@ Root-first VLESS Android client based on AsteriskNG (**full source code on the [
 - **R8-minified, resource-shrunk `arm64-v8a` release build** (signed with debug keystore for direct Android install)
 
 ## Download & Install
-- **APK:** [`AsteriskNG-arm64-v8a-release.apk`](./AsteriskNG-arm64-v8a-release.apk) (`arm64-v8a` only, `24.82 MiB` / `26,028,054` bytes)
-- **SHA-256:** `83cbde7d3696213b14194b2c610feca763fc2e9f310456e553be6c558480de5d`
+- **APK:** [`AsteriskNG-arm64-v8a-release.apk`](./AsteriskNG-arm64-v8a-release.apk) (`arm64-v8a` only, `24.89 MiB` / `26,094,738` bytes)
+- **SHA-256:** `33d6b5015a724144987799a7139120802eba1d866b3580a8b994aefad44e1c74`
 - **Source Code:** [`main` branch](../../tree/main)
-- **Tests / Lint:** 16/16 Rust tests, 60/60 Android unit tests, 0 lint errors
+- **Tests / Lint:** 17/17 Rust tests, 70/70 Android unit tests (18 suites), 0 lint errors (16 warnings, 1 hint)
 
 > **Note on TLS / `allowInsecure`:** Bundled Xray-core v26.12.25 permanently removed `"allowInsecure": true`. Legacy `insecure=1` / `allowInsecure=1` VLESS links now auto-convert on import using `verifyPeerCertByName` (`vcn`) when `sni != host`; if a server uses a **self-signed** certificate, add `&pcs=<SHA256_HEX>` for certificate pinning.
