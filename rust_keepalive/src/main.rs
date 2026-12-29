@@ -88,6 +88,7 @@ struct Config {
     screen_interactive: bool,
     pulse_nonce: u64,
     dns_servers: Vec<IpAddr>,
+    preferred_iface: String,
 }
 
 impl Default for Config {
@@ -95,14 +96,15 @@ impl Default for Config {
         Self {
             enabled: true,
             mode: 0,
-            pulse_bytes: 64 * 1024,
+            pulse_bytes: 1024,
             custom_target: String::new(),
-            interval_sec: 15,
+            interval_sec: 60,
             cellular_only: true,
             screen_off_backoff: true,
             screen_interactive: true,
             pulse_nonce: 0,
             dns_servers: Vec::new(),
+            preferred_iface: String::new(),
         }
     }
 }
@@ -293,6 +295,15 @@ fn parse_config_str(content: &str) -> Config {
                     .filter(|ip| !is_sinkhole_ip(ip))
                     .take(4)
                     .collect();
+            }
+            "preferred_iface" => {
+                let sanitized: String = val
+                    .trim()
+                    .chars()
+                    .filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-' || *c == '.')
+                    .take(24)
+                    .collect();
+                cfg.preferred_iface = sanitized;
             }
             _ => {}
         }
@@ -2381,10 +2392,30 @@ fn effective_interval_sec(cfg: &Config) -> u64 {
     let base = cfg.interval_sec.clamp(3, 600);
     if cfg.screen_interactive || !cfg.screen_off_backoff {
         base
-    } else if cfg.mode == 3 && is_hutch_target(&cfg.custom_target) {
-        base.max(HUTCH_SCREEN_OFF_INTERVAL_SEC).min(600)
     } else {
-        (base * 3).max(60).min(600)
+        base.max(HUTCH_SCREEN_OFF_INTERVAL_SEC).min(600)
+    }
+}
+
+fn next_retry_delay_sec(cfg: &Config, consecutive_failures: u32) -> u64 {
+    let interval = effective_interval_sec(cfg);
+    if consecutive_failures == 0 {
+        return interval;
+    }
+    let saving = !cfg.screen_interactive && cfg.screen_off_backoff;
+    let first_retry = if saving { 15u64 } else { 4u64 };
+    let cap = if saving { 600u64 } else { 60u64 }.max(interval);
+    let shift = (consecutive_failures - 1).min(10);
+    first_retry.saturating_mul(1u64 << shift).min(cap)
+}
+
+fn apply_preferred_iface(candidates: &mut [CellCandidate], preferred: &str) {
+    let target = preferred.trim();
+    if target.is_empty() {
+        return;
+    }
+    if let Some(pos) = candidates.iter().position(|c| c.name.eq_ignore_ascii_case(target)) {
+        candidates[0..=pos].rotate_right(1);
     }
 }
 
@@ -2697,6 +2728,7 @@ fn config_requires_wakeup(config_path: &str, baseline: &Config) -> bool {
         || c.screen_off_backoff != baseline.screen_off_backoff
         || c.screen_interactive != baseline.screen_interactive
         || c.dns_servers != baseline.dns_servers
+        || c.preferred_iface != baseline.preferred_iface
 }
 
 fn main() {
@@ -2741,7 +2773,8 @@ fn main() {
     if pulse_once {
         let cfg = load_config(&config_path).unwrap_or_default();
         set_runtime_dns_servers(&cfg.dns_servers);
-        let (cell_candidates, _) = detect_cellular_candidates();
+        let (mut cell_candidates, _) = detect_cellular_candidates();
+        apply_preferred_iface(&mut cell_candidates, &cfg.preferred_iface);
         let eps = resolve_endpoints(&cfg, &tls_config, &cell_candidates);
         if let Some(ep) = eps.first() {
             match execute_pulse(ep, cfg.pulse_bytes, &tls_config, &cell_candidates) {
@@ -2782,6 +2815,7 @@ fn main() {
     let mut pulse_client = ReusablePulseClient::new();
     let mut last_cell_bytes: Option<u64> = read_cellular_total_bytes();
     let mut force_next_pulse = true;
+    let mut consecutive_failures: u32 = 0;
     let mut last_standby_net = String::new();
 
     status.push_log("Rust Keep-Alive daemon started".to_string());
@@ -2793,7 +2827,8 @@ fn main() {
                 || next_cfg.custom_target != cfg.custom_target
                 || next_cfg.pulse_bytes != cfg.pulse_bytes
                 || next_cfg.pulse_nonce != last_nonce
-                || next_cfg.dns_servers != cfg.dns_servers;
+                || next_cfg.dns_servers != cfg.dns_servers
+                || next_cfg.preferred_iface != cfg.preferred_iface;
             last_nonce = next_cfg.pulse_nonce;
             set_runtime_dns_servers(&next_cfg.dns_servers);
             cfg = next_cfg;
@@ -2803,6 +2838,7 @@ fn main() {
                 last_resolve = None;
                 pulse_client.clear();
                 force_next_pulse = true;
+                consecutive_failures = 0;
             }
         }
 
@@ -2810,7 +2846,8 @@ fn main() {
             break;
         }
 
-        let (cell_candidates, wifi_up) = detect_cellular_candidates();
+        let (mut cell_candidates, wifi_up) = detect_cellular_candidates();
+        apply_preferred_iface(&mut cell_candidates, &cfg.preferred_iface);
         if cfg.cellular_only && (cell_candidates.is_empty() || wifi_up) {
             let net_label = if wifi_up { "Wi-Fi" } else { "No Cellular" };
             pulse_client.clear();
@@ -2914,6 +2951,7 @@ fn main() {
                 );
                 status.last_success_ms = epoch_ms();
                 status.error.clear();
+                consecutive_failures = 0;
                 status.push_log(format!(
                     "✓ {} [{}]{} · {}ms · {} ({})",
                     ep.display_host,
@@ -2928,6 +2966,7 @@ fn main() {
                 watcher.sleep_until_change(&config_path, &cfg, effective_interval, false);
             }
             Err(err) => {
+                consecutive_failures = consecutive_failures.saturating_add(1);
                 status.active_host = ep.display_host.clone();
                 status.active_url = ep.url.clone();
                 status.latency_ms = -1;
@@ -2946,11 +2985,7 @@ fn main() {
                 }
                 write_atomic(&status_path, &status.to_json());
                 last_cell_bytes = read_cellular_total_bytes();
-                let retry_sec = if !cfg.screen_interactive && cfg.screen_off_backoff {
-                    15
-                } else {
-                    4
-                };
+                let retry_sec = next_retry_delay_sec(&cfg, consecutive_failures);
                 watcher.sleep_until_change(&config_path, &cfg, retry_sec, false);
             }
         }
@@ -2981,7 +3016,7 @@ mod tests {
         assert!(cfg.screen_off_backoff);
         assert!(!cfg.screen_interactive);
         assert_eq!(cfg.pulse_nonce, 42);
-        assert_eq!(effective_interval_sec(&cfg), 60);
+        assert_eq!(effective_interval_sec(&cfg), 300);
     }
 
     #[test]
@@ -3014,7 +3049,43 @@ mod tests {
 
         cfg.mode = 0;
         cfg.interval_sec = 5;
-        assert_eq!(effective_interval_sec(&cfg), 60);
+        assert_eq!(effective_interval_sec(&cfg), 300);
+
+        cfg.screen_interactive = true;
+        cfg.interval_sec = 15;
+        assert_eq!(next_retry_delay_sec(&cfg, 0), 15);
+        assert_eq!(next_retry_delay_sec(&cfg, 1), 4);
+        assert_eq!(next_retry_delay_sec(&cfg, 2), 8);
+        assert_eq!(next_retry_delay_sec(&cfg, 5), 60);
+        assert_eq!(next_retry_delay_sec(&cfg, 100), 60);
+
+        cfg.screen_interactive = false;
+        assert_eq!(next_retry_delay_sec(&cfg, 1), 15);
+        assert_eq!(next_retry_delay_sec(&cfg, 100), 600);
+    }
+
+    #[test]
+    fn preferred_iface_moves_matching_sim_to_front() {
+        let mut cands = vec![
+            CellCandidate {
+                name: "rmnet_data0".into(),
+                has_ipv4: true,
+                has_global_ipv6: false,
+                is_default_route: true,
+            },
+            CellCandidate {
+                name: "rmnet_data1".into(),
+                has_ipv4: true,
+                has_global_ipv6: false,
+                is_default_route: false,
+            },
+        ];
+        apply_preferred_iface(&mut cands, "rmnet_data1");
+        assert_eq!(cands[0].name, "rmnet_data1");
+        assert_eq!(cands[1].name, "rmnet_data0");
+
+        let parsed = parse_config_str("enabled=1\npreferred_iface=rmnet_data2\n");
+        assert_eq!(parsed.preferred_iface, "rmnet_data2");
     }
 
     #[test]

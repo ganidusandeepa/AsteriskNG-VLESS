@@ -366,5 +366,6 @@ private fun AppState.toKeepAliveConfig(): KeepAliveConfig {
         intervalSeconds = mobileKeepAliveIntervalSeconds,
         cellularOnly = mobileKeepAliveCellularOnly,
         screenOffBackoff = mobileKeepAliveScreenOffBackoff,
+        preferredIface = preferredCellularInterface,
     )
 }

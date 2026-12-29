@@ -6,16 +6,27 @@ package features.vless.ui
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.net.ConnectivityManager
+import android.net.Network
 import android.net.NetworkCapabilities
+import android.net.NetworkRequest
+import android.net.wifi.WifiInfo
+import android.os.Build
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import app.LocalAppStateStore
+import app.LocalUpdateAppState
 import app.collectAppState
 import engine.network.toPortOrNull
+import engine.proxy.isLocalProxyProtected
+import androidx.compose.runtime.rememberUpdatedState
+import features.vless.DataCapLevel
+import features.vless.MonthlyDataCapAlert
 import features.vless.MonthlyDataUsageSnapshot
 import features.vless.MonthlyDataUsageStore
+import features.vless.NetworkAutoProfile
 import features.vless.PhysicalThroughputSampler
 import features.vless.VpnExitIpChecker
 import features.vless.VpnExitIpInfo
@@ -143,6 +154,7 @@ fun VlessHomeScreen(
     val haptics = LocalHapticFeedback.current
 
     val appState by LocalAppStateStore.current.collectAppState()
+    val updateAppState = LocalUpdateAppState.current
     val context = LocalContext.current
     var isConnecting by remember { mutableStateOf(false) }
     var endpointExpanded by remember { mutableStateOf(true) }
@@ -224,6 +236,81 @@ fun VlessHomeScreen(
         }
     }
 
+    // Event-driven Per-Network Auto-Profile (zero polling; only registered while enabled).
+    val latestRunning by rememberUpdatedState(state.isRunning)
+    val latestSelectedServer by rememberUpdatedState(state.selectedServer)
+    val latestPauseOnWifi by rememberUpdatedState(appState.autoProfilePauseOnWifi)
+    val latestTrustedSsid by rememberUpdatedState(appState.autoProfileTrustedWifiSsid)
+    val latestBusy by rememberUpdatedState(isConnecting)
+    DisposableEffect(context, appState.enableNetworkAutoProfile) {
+        if (!appState.enableNetworkAutoProfile) {
+            return@DisposableEffect onDispose {}
+        }
+        val cm = context.getSystemService(ConnectivityManager::class.java)
+            ?: return@DisposableEffect onDispose {}
+        var lastAction: NetworkAutoProfile.Action? = null
+
+        fun evaluateCurrentNetwork() {
+            if (latestBusy) return
+            val caps = cm.activeNetwork?.let { runCatching { cm.getNetworkCapabilities(it) }.getOrNull() }
+            val isWifi = caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+            val isCell = caps?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true
+            val ssid = if (isWifi && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                runCatching { (caps?.transportInfo as? WifiInfo)?.ssid }.getOrNull()
+            } else {
+                null
+            }
+            val action = NetworkAutoProfile.evaluate(
+                enabled = true,
+                pauseOnWifi = latestPauseOnWifi,
+                isWifiConnected = isWifi,
+                isCellularConnected = isCell,
+                currentWifiSsid = ssid,
+                trustedWifiSsid = latestTrustedSsid,
+            )
+            if (action == lastAction) return
+            lastAction = action
+            when (action) {
+                NetworkAutoProfile.Action.PauseOnTrustedWifi -> {
+                    if (latestRunning) {
+                        scope.launch {
+                            controller.toggle(services.requestVpnPermission)
+                            services.tipNotifier.show("Auto-profile: paused on Wi-Fi")
+                        }
+                    }
+                }
+                NetworkAutoProfile.Action.ResumeOnCellular -> {
+                    if (!latestRunning && latestSelectedServer != null) {
+                        scope.launch {
+                            controller.connect(services.requestVpnPermission)
+                            services.tipNotifier.show("Auto-profile: resumed on mobile data")
+                        }
+                    }
+                }
+                NetworkAutoProfile.Action.None -> Unit
+            }
+        }
+
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                scope.launch { evaluateCurrentNetwork() }
+            }
+            override fun onLost(network: Network) {
+                scope.launch { evaluateCurrentNetwork() }
+            }
+            override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+                scope.launch { evaluateCurrentNetwork() }
+            }
+        }
+        val req = NetworkRequest.Builder()
+            .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            .build()
+        runCatching { cm.registerNetworkCallback(req, callback) }
+        onDispose {
+            runCatching { cm.unregisterNetworkCallback(callback) }
+        }
+    }
+
     val selectedServer = state.selectedServer
 
     val toggleTunnel: () -> Unit = {
@@ -239,7 +326,21 @@ fun VlessHomeScreen(
                     val result = controller.toggle(services.requestVpnPermission)
                     when (result) {
                         is ProxyServiceResult.Failed -> {
-                            services.tipNotifier.show(result.error.message ?: "Connection failed")
+                            if (appState.enableAutoFailover && !state.isRunning && state.servers.size > 1) {
+                                services.tipNotifier.show("Connection failed — trying fastest fallback node...")
+                                val fallback = controller.findAndSelectBestNode(
+                                    excludeServerId = selectedServer?.id,
+                                    requestVpnPermission = services.requestVpnPermission,
+                                )
+                                if (fallback != null) {
+                                    controller.connect(services.requestVpnPermission)
+                                    services.tipNotifier.show("Switched to ${fallback.first.remarks} (${fallback.second} ms)")
+                                } else {
+                                    services.tipNotifier.show(result.error.message ?: "Connection failed")
+                                }
+                            } else {
+                                services.tipNotifier.show(result.error.message ?: "Connection failed")
+                            }
                         }
                         ProxyServiceResult.MissingServer -> {
                             services.tipNotifier.show("Select a VLESS node first")
@@ -410,6 +511,62 @@ fun VlessHomeScreen(
                             contentDescription = "Deep Sleep",
                             tint = if (state.lowBatteryModeEnabled) colors.rootBlue else colors.onSurfaceVariant,
                             modifier = Modifier.size(16.dp),
+                        )
+                    }
+                }
+            }
+        }
+
+        if (state.isRootMode && state.rootAvailable == false) {
+            LiquidGlassSurface(
+                shape = RoundedCornerShape(18.dp),
+                backdrop = backdrop,
+                blurRadius = 18.dp,
+                containerColor = colors.latencyAmber.copy(alpha = 0.12f),
+                glassAlpha = 0.88f,
+                borderColor = colors.latencyAmber.copy(alpha = 0.34f),
+                batterySaverEnabled = batterySaverEnabled,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = "Root Access Unavailable",
+                            style = MaterialTheme.typography.titleMedium.copy(fontSize = 13.5.sp),
+                            color = colors.onSurface,
+                        )
+                        Text(
+                            text = "Switch to Android VPN mode to run without root.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.onSurfaceVariant,
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(colors.onSurface)
+                            .clickable {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                scope.launch {
+                                    when (val res = controller.switchRootMode(RootTransportMode.VpnService)) {
+                                        is SwitchRunModeResult.Success -> services.tipNotifier.show("Switched to VPN Mode")
+                                        is SwitchRunModeResult.StopFailed -> services.tipNotifier.show(res.error.message ?: "Failed to switch")
+                                        is SwitchRunModeResult.RootUnavailable -> services.tipNotifier.show("VPN mode ready")
+                                    }
+                                }
+                            }
+                            .padding(horizontal = 12.dp, vertical = 7.dp),
+                    ) {
+                        Text(
+                            text = "Use VPN Mode",
+                            style = VlessMonoStyle.copy(fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold),
+                            color = colors.background,
                         )
                     }
                 }
@@ -721,10 +878,14 @@ fun VlessHomeScreen(
         var monthlyUsage by remember {
             mutableStateOf(MonthlyDataUsageSnapshot(yearMonth = MonthlyDataUsageStore.currentYearMonth()))
         }
-        LaunchedEffect(usageLifecycle, state.isRunning, state.isRootMode) {
+        LaunchedEffect(usageLifecycle, state.isRunning, state.isRootMode, appState.monthlyDataLimitGb) {
             usageLifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-                monthlyUsage = withContext(Dispatchers.IO) {
+                val next = withContext(Dispatchers.IO) {
                     MonthlyDataUsageStore.sampleAndPersist(context, allowRootFallback = state.isRootMode)
+                }
+                monthlyUsage = next
+                withContext(Dispatchers.IO) {
+                    MonthlyDataCapAlert.checkAndNotify(context, next, appState.monthlyDataLimitGb)
                 }
             }
         }
@@ -732,11 +893,27 @@ fun VlessHomeScreen(
             backdrop = backdrop,
             batterySaverEnabled = batterySaverEnabled,
             usage = monthlyUsage,
+            limitGb = appState.monthlyDataLimitGb,
+            onCycleLimit = {
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                val presets = MonthlyDataCapAlert.PresetLimitsGb
+                val idx = presets.indexOf(appState.monthlyDataLimitGb)
+                val nextLimit = presets[(idx + 1).mod(presets.size)]
+                updateAppState { it.copy(monthlyDataLimitGb = nextLimit) }
+                scope.launch {
+                    val label = if (nextLimit <= 0) "Off" else "$nextLimit GB"
+                    services.tipNotifier.show("Monthly mobile cap: $label")
+                }
+            },
             onRefresh = {
                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 scope.launch {
-                    monthlyUsage = withContext(Dispatchers.IO) {
+                    val next = withContext(Dispatchers.IO) {
                         MonthlyDataUsageStore.sampleAndPersist(context, allowRootFallback = state.isRootMode)
+                    }
+                    monthlyUsage = next
+                    withContext(Dispatchers.IO) {
+                        MonthlyDataCapAlert.checkAndNotify(context, next, appState.monthlyDataLimitGb)
                     }
                 }
             },
@@ -750,6 +927,38 @@ fun VlessHomeScreen(
                 }
             },
         )
+
+        // Non-Root / Local Proxy Share Card (LAN/Hotspot IP:Port + credentials)
+        if (!state.isRootMode || appState.localProxyListenAllInterfaces) {
+            var localShareAddrs by remember { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
+            var showProxyPassword by remember { mutableStateOf(false) }
+            LaunchedEffect(state.isRunning, state.isRootMode, appState.localProxyListenAllInterfaces) {
+                localShareAddrs = withContext(Dispatchers.IO) {
+                    controller.listLocalShareIpv4Addresses()
+                }
+            }
+            NonRootProxyShareCard(
+                backdrop = backdrop,
+                batterySaverEnabled = batterySaverEnabled,
+                addresses = localShareAddrs,
+                port = appState.localProxyPort,
+                username = appState.localProxyUsername,
+                password = appState.localProxyPassword,
+                listenAllInterfaces = appState.localProxyListenAllInterfaces,
+                isProtected = appState.isLocalProxyProtected,
+                showPassword = showProxyPassword,
+                onTogglePassword = {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    showProxyPassword = !showProxyPassword
+                },
+                onCopy = { label, value ->
+                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    val cm = context.getSystemService(ClipboardManager::class.java)
+                    cm?.setPrimaryClip(ClipData.newPlainText(label, value))
+                    scope.launch { services.tipNotifier.show("Copied $label") }
+                },
+            )
+        }
 
         // Active Endpoint Card (Expandable, NO cheesy vertical left bar)
         val chevronRotation by animateFloatAsState(
@@ -1811,6 +2020,8 @@ private fun MonthlyDataUsageCard(
     backdrop: Backdrop?,
     batterySaverEnabled: Boolean,
     usage: MonthlyDataUsageSnapshot,
+    limitGb: Int,
+    onCycleLimit: () -> Unit,
     onRefresh: () -> Unit,
     onReset: () -> Unit,
     modifier: Modifier = Modifier,
@@ -1819,6 +2030,9 @@ private fun MonthlyDataUsageCard(
     val total = usage.totalBytes
     val mobileFraction = if (total > 0L) (usage.mobileTotalBytes.toFloat() / total.toFloat()).coerceIn(0f, 1f) else 0f
     val wifiFraction = if (total > 0L) (usage.wifiTotalBytes.toFloat() / total.toFloat()).coerceIn(0f, 1f) else 0f
+    val capStatus = remember(usage.mobileTotalBytes, limitGb) {
+        MonthlyDataCapAlert.evaluate(usage.mobileTotalBytes, limitGb)
+    }
 
     LiquidGlassSurface(
         shape = RoundedCornerShape(22.dp),
@@ -1867,6 +2081,29 @@ private fun MonthlyDataUsageCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(
+                                when (capStatus?.level) {
+                                    DataCapLevel.Exceeded100 -> colors.errorRed.copy(alpha = 0.18f)
+                                    DataCapLevel.Warning80 -> colors.latencyAmber.copy(alpha = 0.18f)
+                                    else -> colors.surfaceContainerHigh
+                                },
+                            )
+                            .clickable(onClick = onCycleLimit)
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                    ) {
+                        Text(
+                            text = if (limitGb <= 0) "Cap: Off" else "Cap: ${limitGb}G",
+                            style = VlessMonoStyle.copy(fontSize = 9.5.sp, fontWeight = FontWeight.Medium),
+                            color = when (capStatus?.level) {
+                                DataCapLevel.Exceeded100 -> colors.errorRed
+                                DataCapLevel.Warning80 -> colors.latencyAmber
+                                else -> colors.onSurface
+                            },
+                        )
+                    }
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(8.dp))
@@ -1947,6 +2184,58 @@ private fun MonthlyDataUsageCard(
                 }
             }
 
+            if (capStatus != null) {
+                val capColor = when (capStatus.level) {
+                    DataCapLevel.Exceeded100 -> colors.errorRed
+                    DataCapLevel.Warning80 -> colors.latencyAmber
+                    DataCapLevel.Normal -> colors.connectedEmerald
+                }
+                val pctLabel = (capStatus.fraction * 100f).toInt().coerceIn(0, 100)
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "Mobile cap · ${MonthlyDataUsageStore.formatBytes(capStatus.usedBytes)} / $limitGb GB",
+                            style = VlessMonoStyle.copy(fontSize = 10.sp),
+                            color = colors.onSurfaceVariant,
+                        )
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(capColor.copy(alpha = 0.16f))
+                                .padding(horizontal = 6.dp, vertical = 1.5.dp),
+                        ) {
+                            Text(
+                                text = when (capStatus.level) {
+                                    DataCapLevel.Exceeded100 -> "100% LIMIT"
+                                    DataCapLevel.Warning80 -> "80%+ ($pctLabel%)"
+                                    DataCapLevel.Normal -> "$pctLabel%"
+                                },
+                                style = VlessMonoStyle.copy(fontSize = 9.sp, fontWeight = FontWeight.SemiBold),
+                                color = capColor,
+                            )
+                        }
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(3.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(colors.hairlineDivider),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(capStatus.fraction.coerceIn(0f, 1f))
+                                .height(3.dp)
+                                .background(capColor),
+                        )
+                    }
+                }
+            }
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -1962,6 +2251,207 @@ private fun MonthlyDataUsageCard(
                     style = VlessMonoStyle.copy(fontSize = 10.5.sp),
                     color = colors.onSurfaceVariant,
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun NonRootProxyShareCard(
+    backdrop: Backdrop?,
+    batterySaverEnabled: Boolean,
+    addresses: List<Pair<String, String>>,
+    port: String,
+    username: String,
+    password: String,
+    listenAllInterfaces: Boolean,
+    isProtected: Boolean,
+    showPassword: Boolean,
+    onTogglePassword: () -> Unit,
+    onCopy: (label: String, value: String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = LocalVlessColors.current
+    val resolvedPort = port.trim().ifBlank { "10808" }
+    val primaryEndpoint = if (listenAllInterfaces && isProtected && addresses.isNotEmpty()) {
+        "${addresses.first().second}:$resolvedPort"
+    } else {
+        "127.0.0.1:$resolvedPort"
+    }
+    val secondaryAddrs = if (listenAllInterfaces && isProtected) addresses.drop(1) else emptyList()
+
+    LiquidGlassSurface(
+        shape = RoundedCornerShape(22.dp),
+        backdrop = backdrop,
+        blurRadius = 22.dp,
+        containerColor = colors.surfaceContainer,
+        glassAlpha = 0.88f,
+        batterySaverEnabled = batterySaverEnabled,
+        modifier = modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 13.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = "LOCAL / HOTSPOT PROXY",
+                    style = MaterialTheme.typography.labelMedium.copy(fontSize = 10.sp),
+                    color = colors.outline,
+                )
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(
+                            if (listenAllInterfaces && isProtected) {
+                                colors.connectedEmerald.copy(alpha = 0.16f)
+                            } else {
+                                colors.onSurface.copy(alpha = 0.08f)
+                            },
+                        )
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                ) {
+                    Text(
+                        text = if (listenAllInterfaces && isProtected) "LAN SHARE" else "LOOPBACK",
+                        style = VlessMonoStyle.copy(fontSize = 8.5.sp, fontWeight = FontWeight.SemiBold),
+                        color = if (listenAllInterfaces && isProtected) colors.connectedEmerald else colors.onSurfaceVariant,
+                    )
+                }
+            }
+
+            if (listenAllInterfaces && !isProtected) {
+                Text(
+                    text = "Proxy password missing — bound to 127.0.0.1 only for safety.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.latencyAmber,
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    val ifaceLabel = if (listenAllInterfaces && isProtected && addresses.isNotEmpty()) {
+                        addresses.first().first
+                    } else {
+                        "lo"
+                    }
+                    Text(
+                        text = primaryEndpoint,
+                        style = VlessMonoStyle.copy(fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold),
+                        color = colors.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = "Interface: $ifaceLabel · SOCKS5 / HTTP",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.onSurfaceVariant,
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .background(colors.surfaceContainerHigh)
+                        .clickable { onCopy("Proxy Address", primaryEndpoint) },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        painter = rememberSymbolPainter(MiuixIcons.Symbol.Copy),
+                        contentDescription = "Copy proxy address",
+                        tint = colors.onSurface,
+                        modifier = Modifier.size(13.dp),
+                    )
+                }
+            }
+
+            if (secondaryAddrs.isNotEmpty()) {
+                Text(
+                    text = "Other: ${secondaryAddrs.joinToString(" · ") { "${it.first} ${it.second}:$resolvedPort" }}",
+                    style = VlessMonoStyle.copy(fontSize = 10.sp),
+                    color = colors.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+
+            if (isProtected) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = "User: $username",
+                        style = VlessMonoStyle.copy(fontSize = 11.sp),
+                        color = colors.onSurfaceVariant,
+                        modifier = Modifier.weight(1f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(colors.surfaceContainerHigh)
+                            .clickable { onCopy("Username", username) }
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                    ) {
+                        Text(
+                            text = "Copy",
+                            style = VlessMonoStyle.copy(fontSize = 9.5.sp, fontWeight = FontWeight.Medium),
+                            color = colors.onSurface,
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = "Pass: ${if (showPassword) password else "•".repeat(10)}",
+                        style = VlessMonoStyle.copy(fontSize = 11.sp),
+                        color = colors.onSurfaceVariant,
+                        modifier = Modifier.weight(1f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(colors.surfaceContainerHigh)
+                            .clickable(onClick = onTogglePassword)
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                    ) {
+                        Text(
+                            text = if (showPassword) "Hide" else "Show",
+                            style = VlessMonoStyle.copy(fontSize = 9.5.sp, fontWeight = FontWeight.Medium),
+                            color = colors.onSurfaceVariant,
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(colors.surfaceContainerHigh)
+                            .clickable { onCopy("Password", password) }
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                    ) {
+                        Text(
+                            text = "Copy",
+                            style = VlessMonoStyle.copy(fontSize = 9.5.sp, fontWeight = FontWeight.Medium),
+                            color = colors.onSurface,
+                        )
+                    }
+                }
             }
         }
     }

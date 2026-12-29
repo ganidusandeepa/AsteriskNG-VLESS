@@ -150,6 +150,13 @@ data class AppState(
     val mobileKeepAliveIntervalSeconds: Int = 60,
     val mobileKeepAliveCellularOnly: Boolean = true,
     val mobileKeepAliveScreenOffBackoff: Boolean = true,
+    val preferredCellularInterface: String = "",
+    val monthlyDataLimitGb: Int = 0,
+    val enableAutoFailover: Boolean = false,
+    val enableRootKillSwitch: Boolean = false,
+    val enableNetworkAutoProfile: Boolean = false,
+    val autoProfilePauseOnWifi: Boolean = false,
+    val autoProfileTrustedWifiSsid: String = "",
     val bpf2SocksBridgePort: String = RootModeEngine.DefaultBpf2SocksBridgePort.toString(),
     val socks5ProxyPort: String = DefaultRootSocks5Port.toString(),
 

@@ -206,6 +206,10 @@ internal fun formatKeepAliveConfigKv(
         .distinct()
         .take(4)
         .joinToString(",")
+    val sanitizedIface = config.preferredIface
+        .trim()
+        .filter { it.isLetterOrDigit() || it == '_' || it == '-' || it == '.' }
+        .take(24)
     return buildString {
         appendLine("enabled=${if (config.enabled) 1 else 0}")
         appendLine("mode=${config.mode.id}")
@@ -216,6 +220,9 @@ internal fun formatKeepAliveConfigKv(
         appendLine("screen_off_backoff=${if (config.screenOffBackoff) 1 else 0}")
         appendLine("screen_interactive=${if (screenInteractive) 1 else 0}")
         appendLine("pulse_nonce=$pulseNonce")
+        if (sanitizedIface.isNotEmpty()) {
+            appendLine("preferred_iface=$sanitizedIface")
+        }
         if (sanitizedDns.isNotEmpty()) {
             appendLine("dns_servers=$sanitizedDns")
         }

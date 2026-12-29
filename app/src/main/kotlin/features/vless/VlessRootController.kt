@@ -22,10 +22,17 @@ import engine.proxy.latency.ProxyServerLatencyTestMode
 import engine.proxy.latency.ProxyServerLatencyTestResult
 import engine.root.coexistence.ActiveNormalVpnSnapshot
 import engine.root.coexistence.NormalVpnCoexistence
+import engine.root.killswitch.KillSwitchResult
+import engine.root.killswitch.RootKillSwitch
+import engine.root.sharing.RootTetherInspector
+import engine.root.sharing.RootTetherStatus
 import engine.root.tuning.RootLowLatencyStatus
 import engine.root.tuning.RootLowLatencyTuner
+import features.proxy.server.model.getUrlOrNull
 import features.proxy.server.usecase.ProxyServerImportResult
 import features.proxy.server.usecase.withImportedProxyServers
+import features.quicksettings.QuickSettingsTileRefreshReceiver
+import features.settings.usecase.RootBootScriptResult
 import features.settings.usecase.RootBootScriptUseCase
 import features.settings.usecase.SwitchRunModeResult
 import features.settings.usecase.SwitchRunModeUseCase
@@ -440,6 +447,75 @@ internal class VlessRootController(
             )
         }
         return result
+    }
+
+    suspend fun setRootKillSwitch(enabled: Boolean): KillSwitchResult {
+        val result = if (enabled) {
+            RootKillSwitch.enable()
+        } else {
+            RootKillSwitch.disable()
+        }
+        stateStore.update { current ->
+            val persisted = if (enabled) result.error == null && result.active else false
+            current.copy(enableRootKillSwitch = persisted)
+        }
+        if (result.error != null) {
+            lastErrorState.value = result.error
+        }
+        return result
+    }
+
+    suspend fun setRootBootScript(enabled: Boolean): RootBootScriptResult {
+        val state = stateStore.state.value
+        val result = rootBootScriptUseCase.setEnabled(state, enabled)
+        if (result is RootBootScriptResult.Success) {
+            stateStore.update { current ->
+                current.copy(enableRootBootScript = enabled && current.runMode.isRootRunMode())
+            }
+            lastErrorState.value = null
+        }
+        return result
+    }
+
+    suspend fun inspectTetherClients(allowedPrefixes: List<String> = emptyList()): RootTetherStatus {
+        return RootTetherInspector.inspect(allowedPrefixes)
+    }
+
+    fun listActiveCellularInterfaces(): List<String> {
+        return RootTetherInspector.listActiveCellularInterfaces()
+    }
+
+    fun listLocalShareIpv4Addresses(): List<Pair<String, String>> {
+        return RootTetherInspector.listLocalShareIpv4Addresses()
+    }
+
+    fun refreshQuickSettingsTile() {
+        runCatching {
+            val intent = android.content.Intent(appContext, QuickSettingsTileRefreshReceiver::class.java)
+            appContext.sendBroadcast(intent)
+        }
+    }
+
+    fun exportNodeShareUrl(serverId: Int): String? {
+        val server = stateStore.state.value.proxyServers.firstOrNull { it.id == serverId } ?: return null
+        return runCatching { server.server.getUrlOrNull()?.takeIf(String::isNotBlank) }.getOrNull()
+    }
+
+    suspend fun findAndSelectBestNode(
+        excludeServerId: Int? = null,
+        requestVpnPermission: VpnPermissionRequester = DenyVpnPermission,
+    ): Pair<VlessNodeSummary, Long>? {
+        val nodes = uiState.value.servers
+        if (nodes.isEmpty()) return null
+        val results = LinkedHashMap<Int, ProxyServerLatencyTestResult>()
+        for (node in nodes) {
+            if (excludeServerId != null && node.id == excludeServerId) continue
+            results[node.id] = testLatency(node.id, ProxyServerLatencyTestMode.RealConnection)
+        }
+        val best = AutoFailoverHelper.rankWorkingNodes(results, excludeServerId).firstOrNull() ?: return null
+        val node = nodes.firstOrNull { it.id == best.serverId } ?: return null
+        selectServer(node.id, requestVpnPermission)
+        return node to best.elapsedMillis
     }
 
     private fun AppState.selectedVlessOrAnyServer(): ProxyServerState? {

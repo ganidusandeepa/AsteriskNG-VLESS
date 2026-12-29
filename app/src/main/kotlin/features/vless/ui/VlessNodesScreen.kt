@@ -84,12 +84,17 @@ import features.proxy.server.usecase.CertificateCheck
 import features.proxy.server.usecase.TlsCertFingerprintFetcher
 import features.proxy.server.usecase.TlsCertFingerprintInfo
 import features.proxy.server.usecase.compareWithSaved
+import android.content.Intent
+import androidx.compose.foundation.Image
+import androidx.compose.ui.platform.LocalContext
+import features.vless.AutoFailoverHelper
 import features.vless.VlessNodeSummary
 import features.vless.parseAndValidateVlessUri
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.blur.Backdrop
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.ConnectionSpeed
+import top.yukonga.miuix.kmp.icon.symbol.Copy
 import top.yukonga.miuix.kmp.icon.symbol.Delete
 import top.yukonga.miuix.kmp.icon.symbol.Edit
 import top.yukonga.miuix.kmp.icon.symbol.Ok
@@ -100,6 +105,8 @@ import top.yukonga.miuix.kmp.icon.symbol.SearchBoxClear
 import top.yukonga.miuix.kmp.symbol.VariableSymbol
 import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import ui.clipboard.getPlainText
+import ui.clipboard.setPlainText
+import utils.generateQrCodeImageBitmap
 
 private const val VlessEditResultKey = "vless-node-edit-result"
 
@@ -121,6 +128,7 @@ fun VlessNodesScreen(
     val state by controller.uiState.collectAsState()
     val scope = rememberCoroutineScope()
     val haptics = LocalHapticFeedback.current
+    val context = LocalContext.current
     val messages = proxyServerListMessages()
 
     ProxyServerEditResultHandler(
@@ -142,6 +150,7 @@ fun VlessNodesScreen(
     var isFetchingCertPin by remember { mutableStateOf(false) }
     var fetchedCertStatus by remember { mutableStateOf<String?>(null) }
     var pendingTrustCert by remember { mutableStateOf<TlsCertFingerprintInfo?>(null) }
+    var pendingShareNode by remember { mutableStateOf<Pair<VlessNodeSummary, String>?>(null) }
     val latencyResults = remember { mutableStateMapOf<Int, ProxyServerLatencyTestResult>() }
 
     val filteredServers = remember(state.servers, searchQuery) {
@@ -368,6 +377,16 @@ fun VlessNodesScreen(
                                         )
                                         latencyResults[node.id] = res
                                     }
+                                    if (appState.enableAutoFailover) {
+                                        val bestId = AutoFailoverHelper.pickBestNodeId(latencyResults.toMap())
+                                        if (bestId != null) {
+                                            val bestNode = filteredServers.firstOrNull { it.id == bestId }
+                                            if (bestNode != null) {
+                                                controller.selectServer(bestId, services.requestVpnPermission)
+                                                services.tipNotifier.show("Auto-selected fastest: ${bestNode.remarks}")
+                                            }
+                                        }
+                                    }
                                 } catch (e: kotlinx.coroutines.CancellationException) {
                                     throw e
                                 } catch (t: Throwable) {
@@ -492,6 +511,14 @@ fun VlessNodesScreen(
                                     ),
                                     requestKey = VlessEditResultKey,
                                 )
+                            }
+                        },
+                        onShare = {
+                            val url = controller.exportNodeShareUrl(node.id)
+                            if (url.isNullOrBlank()) {
+                                scope.launch { services.tipNotifier.show("Could not export VLESS URI") }
+                            } else {
+                                pendingShareNode = node to url
                             }
                         },
                         onDelete = {
@@ -762,6 +789,88 @@ fun VlessNodesScreen(
         )
     }
 
+    pendingShareNode?.let { (node, shareUrl) ->
+        val qrBitmap = remember(shareUrl) {
+            runCatching { generateQrCodeImageBitmap(shareUrl, 512) }.getOrNull()
+        }
+        AlertDialog(
+            onDismissRequest = { pendingShareNode = null },
+            containerColor = colors.surfaceContainerLow,
+            titleContentColor = colors.onSurface,
+            textContentColor = colors.onSurfaceVariant,
+            title = {
+                Text(
+                    text = node.remarks,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = colors.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            },
+            text = {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    if (qrBitmap != null) {
+                        Image(
+                            bitmap = qrBitmap,
+                            contentDescription = "VLESS QR Code",
+                            modifier = Modifier
+                                .size(210.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(Color.White)
+                                .padding(10.dp),
+                        )
+                    } else {
+                        Text(
+                            text = "Could not render QR code.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.errorRed,
+                        )
+                    }
+                    Text(
+                        text = shareUrl,
+                        style = VlessMonoStyle.copy(fontSize = 10.sp),
+                        color = colors.onSurfaceVariant,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        scope.launch {
+                            clipboard.setPlainText(shareUrl)
+                            services.tipNotifier.show("Copied ${node.remarks} URI")
+                        }
+                    },
+                ) {
+                    Text("Copy URI", color = colors.onSurface)
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        runCatching {
+                            val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_SUBJECT, node.remarks)
+                                putExtra(Intent.EXTRA_TEXT, shareUrl)
+                            }
+                            context.startActivity(Intent.createChooser(sendIntent, "Share VLESS Config"))
+                        }
+                        pendingShareNode = null
+                    },
+                ) {
+                    Text("Share", color = colors.connectedEmerald, fontWeight = FontWeight.SemiBold)
+                }
+            },
+        )
+    }
+
     pendingDeleteNode?.let { targetNode ->
         val isActiveRunning = state.isRunning && targetNode.id == state.selectedServer?.id
         AlertDialog(
@@ -913,6 +1022,7 @@ private fun VlessGroupedNodeRow(
     latencyResult: ProxyServerLatencyTestResult?,
     onSelect: () -> Unit,
     onEdit: () -> Unit,
+    onShare: () -> Unit,
     onDelete: () -> Unit,
 ) {
     val colors = LocalVlessColors.current
@@ -1068,6 +1178,21 @@ private fun VlessGroupedNodeRow(
                         text = "Edit",
                         style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
                         color = colors.outline,
+                    )
+                }
+
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable(onClick = onShare)
+                        .padding(horizontal = 4.dp, vertical = 2.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        painter = rememberSymbolPainter(MiuixIcons.Symbol.Copy),
+                        contentDescription = "Share or QR",
+                        tint = colors.onSurfaceVariant,
+                        modifier = Modifier.size(13.5.dp),
                     )
                 }
 

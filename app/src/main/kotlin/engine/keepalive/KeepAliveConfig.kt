@@ -91,6 +91,7 @@ data class KeepAliveConfig(
     val intervalSeconds: Int = DefaultKeepAliveIntervalSeconds,
     val cellularOnly: Boolean = true,
     val screenOffBackoff: Boolean = true,
+    val preferredIface: String = "",
 ) {
     val sanitizedIntervalSeconds: Int
         get() = intervalSeconds.coerceIn(MinKeepAliveIntervalSeconds, MaxKeepAliveIntervalSeconds)

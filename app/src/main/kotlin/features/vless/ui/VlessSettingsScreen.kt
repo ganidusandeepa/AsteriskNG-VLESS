@@ -66,10 +66,16 @@ import app.LocalNavigator
 import app.LocalUpdateAppState
 import app.collectAppState
 import app.navigation.Route
+import data.backup.AppBackupRestorePreview
 import engine.keepalive.KeepAliveTargetMode
 import engine.keepalive.formatKeepAliveSpeed
+import engine.proxy.ProxyServiceResult
+import engine.root.sharing.RootTetherStatus
+import features.settings.SettingsRestoreConfirmDialog
 import features.settings.sheets.sanitizeExternalInterfaces
+import features.settings.usecase.RootBootScriptResult
 import features.settings.usecase.SwitchRunModeResult
+import features.vless.MonthlyDataUsageStore
 import features.vless.RootTransportMode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -88,6 +94,7 @@ import top.yukonga.miuix.kmp.icon.symbol.GridView
 import top.yukonga.miuix.kmp.icon.symbol.Info
 import top.yukonga.miuix.kmp.icon.symbol.Ok
 import top.yukonga.miuix.kmp.icon.symbol.Power
+import top.yukonga.miuix.kmp.icon.symbol.Refresh
 import top.yukonga.miuix.kmp.icon.symbol.Search
 import top.yukonga.miuix.kmp.icon.symbol.Sleep
 import top.yukonga.miuix.kmp.icon.symbol.Tune
@@ -117,6 +124,12 @@ fun VlessSettingsScreen(
 
     var showBypassPicker by remember { mutableStateOf(false) }
     var showKeepAliveSheet by remember { mutableStateOf(false) }
+    var showSimPicker by remember { mutableStateOf(false) }
+    var tetherStatus by remember { mutableStateOf<RootTetherStatus?>(null) }
+    var isRefreshingTether by remember { mutableStateOf(false) }
+    var activeCellularIfaces by remember { mutableStateOf<List<String>>(emptyList()) }
+    var backupRestoreBusy by remember { mutableStateOf(false) }
+    var pendingRestorePreview by remember { mutableStateOf<AppBackupRestorePreview?>(null) }
 
     LaunchedEffect(Unit) {
         controller.checkRootStatus()
@@ -591,6 +604,97 @@ fun VlessSettingsScreen(
                     checked = ethTetherPrefixes.any { it in activeExt },
                     onCheckedChange = { enabled -> toggleExtGroup(ethTetherPrefixes, enabled) },
                 )
+                SettingsInsetDivider()
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = "Connected Clients & Tether Traffic",
+                                style = MaterialTheme.typography.titleMedium.copy(fontSize = 14.sp),
+                                color = colors.onSurface,
+                            )
+                            val summaryText = when (val ts = tetherStatus) {
+                                null -> "Tap refresh to inspect ARP & DHCP leases"
+                                else -> {
+                                    val count = ts.clients.size
+                                    val rx = MonthlyDataUsageStore.formatBytes(ts.traffic.rxBytes)
+                                    val tx = MonthlyDataUsageStore.formatBytes(ts.traffic.txBytes)
+                                    "$count client(s) · ↓ $rx  ↑ $tx"
+                                }
+                            }
+                            Text(
+                                text = summaryText,
+                                style = VlessMonoStyle.copy(fontSize = 10.5.sp),
+                                color = colors.onSurfaceVariant,
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(colors.surfaceContainerHigh)
+                                .clickable(enabled = !isRefreshingTether) {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    scope.launch {
+                                        isRefreshingTether = true
+                                        try {
+                                            tetherStatus = controller.inspectTetherClients(appState.externalInterfaces)
+                                        } finally {
+                                            isRefreshingTether = false
+                                        }
+                                    }
+                                }
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Icon(
+                                    painter = rememberSymbolPainter(MiuixIcons.Symbol.Refresh),
+                                    contentDescription = "Refresh tether clients",
+                                    tint = colors.onSurface,
+                                    modifier = Modifier.size(12.dp),
+                                )
+                                Text(
+                                    text = if (isRefreshingTether) "..." else "Refresh",
+                                    style = VlessMonoStyle.copy(fontSize = 10.sp, fontWeight = FontWeight.Medium),
+                                    color = colors.onSurface,
+                                )
+                            }
+                        }
+                    }
+                    val clients = tetherStatus?.clients.orEmpty()
+                    if (clients.isNotEmpty()) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(colors.surfaceContainerHigh)
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            clients.forEach { client ->
+                                val title = client.hostname.ifBlank { client.ip }
+                                Text(
+                                    text = "$title · ${client.ip} (${client.iface})",
+                                    style = VlessMonoStyle.copy(fontSize = 10.sp),
+                                    color = colors.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
 
@@ -690,7 +794,309 @@ fun VlessSettingsScreen(
             }
         }
 
-        // Section 5: Core & Diagnostics
+        // Section 6: Automation, Kill Switch & Failover
+        SettingsSectionLabel(title = "Automation, Kill Switch & Failover")
+        LiquidGlassSurface(
+            shape = RoundedCornerShape(22.dp),
+            backdrop = backdrop,
+            blurRadius = 22.dp,
+            containerColor = colors.surfaceContainer,
+            glassAlpha = 0.78f,
+            batterySaverEnabled = batterySaverEnabled,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                SettingsSwitchRow(
+                    symbol = MiuixIcons.Symbol.Power,
+                    badgeColor = colors.connectedEmerald,
+                    title = "Root Boot Auto-Start",
+                    subtitle = "Install boot script for Root mode startup",
+                    checked = appState.enableRootBootScript,
+                    onCheckedChange = { enabled ->
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        scope.launch {
+                            val result = controller.setRootBootScript(enabled)
+                            when (result) {
+                                RootBootScriptResult.Success -> services.tipNotifier.show(
+                                    if (enabled) "Root boot script enabled" else "Root boot script removed",
+                                )
+                                RootBootScriptResult.RootUnavailable -> services.tipNotifier.show("Root access unavailable")
+                                RootBootScriptResult.MissingServer -> services.tipNotifier.show("Select a VLESS node first")
+                                is RootBootScriptResult.Failed -> services.tipNotifier.show(
+                                    result.error.message ?: "Boot script update failed",
+                                )
+                            }
+                        }
+                    },
+                )
+                SettingsInsetDivider()
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            controller.refreshQuickSettingsTile()
+                            scope.launch { services.tipNotifier.show("Quick Settings tile synced") }
+                        }
+                        .padding(horizontal = 16.dp, vertical = 13.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    IconBadge(symbol = MiuixIcons.Symbol.Refresh, tint = colors.rootBlue)
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = "Sync Quick Settings Tile",
+                            style = MaterialTheme.typography.titleMedium.copy(fontSize = 14.5.sp),
+                            color = colors.onSurface,
+                        )
+                        Text(
+                            text = "Force refresh status bar VPN toggle tile",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.onSurfaceVariant,
+                        )
+                    }
+                    Icon(
+                        painter = rememberSymbolPainter(MiuixIcons.Symbol.ChevronForward),
+                        contentDescription = null,
+                        tint = colors.outline,
+                        modifier = Modifier.size(14.dp),
+                    )
+                }
+                SettingsInsetDivider()
+                SettingsSwitchRow(
+                    symbol = MiuixIcons.Symbol.AuthenticityCheck,
+                    badgeColor = colors.errorRed,
+                    title = "Root Kill Switch",
+                    subtitle = "ROOT-only iptables chain (ASTERISK_KS) blocks cellular leaks",
+                    checked = appState.enableRootKillSwitch,
+                    onCheckedChange = { enabled ->
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        scope.launch {
+                            val res = controller.setRootKillSwitch(enabled)
+                            val msg = when {
+                                res.error != null -> res.error
+                                enabled && res.active -> "Root kill switch active"
+                                else -> "Root kill switch disabled"
+                            }
+                            services.tipNotifier.show(msg)
+                        }
+                    },
+                )
+                SettingsInsetDivider()
+                SettingsSwitchRow(
+                    symbol = MiuixIcons.Symbol.ConnectionSpeed,
+                    badgeColor = colors.latencyAmber,
+                    title = "Auto-Failover & Smart Node",
+                    subtitle = "Pick fastest working node on Test All or connect failure",
+                    checked = appState.enableAutoFailover,
+                    onCheckedChange = { enabled ->
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        updateAppState { it.copy(enableAutoFailover = enabled) }
+                    },
+                )
+                SettingsInsetDivider()
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            scope.launch {
+                                activeCellularIfaces = withContext(Dispatchers.IO) {
+                                    controller.listActiveCellularInterfaces()
+                                }
+                                showSimPicker = true
+                            }
+                        }
+                        .padding(horizontal = 16.dp, vertical = 13.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    IconBadge(symbol = MiuixIcons.Symbol.GlobalVpn, tint = colors.onSurfaceVariant)
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = "Dual-SIM Cellular Interface",
+                            style = MaterialTheme.typography.titleMedium.copy(fontSize = 14.5.sp),
+                            color = colors.onSurface,
+                        )
+                        Text(
+                            text = appState.preferredCellularInterface.ifBlank { "Auto (default cellular interface)" },
+                            style = VlessMonoStyle.copy(fontSize = 11.sp),
+                            color = colors.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Icon(
+                        painter = rememberSymbolPainter(MiuixIcons.Symbol.ChevronForward),
+                        contentDescription = null,
+                        tint = colors.outline,
+                        modifier = Modifier.size(14.dp),
+                    )
+                }
+            }
+        }
+
+        // Section 7: Per-Network Auto-Profiles
+        SettingsSectionLabel(title = "Per-Network Auto-Profiles")
+        LiquidGlassSurface(
+            shape = RoundedCornerShape(22.dp),
+            backdrop = backdrop,
+            blurRadius = 22.dp,
+            containerColor = colors.surfaceContainer,
+            glassAlpha = 0.78f,
+            batterySaverEnabled = batterySaverEnabled,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                SettingsSwitchRow(
+                    symbol = MiuixIcons.Symbol.Activity,
+                    badgeColor = colors.rootBlue,
+                    title = "Enable Auto-Profiles",
+                    subtitle = "Event-driven Wi-Fi / Mobile switch (zero polling)",
+                    checked = appState.enableNetworkAutoProfile,
+                    onCheckedChange = { enabled ->
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        updateAppState { it.copy(enableNetworkAutoProfile = enabled) }
+                    },
+                )
+                SettingsInsetDivider()
+                SettingsSwitchRow(
+                    symbol = MiuixIcons.Symbol.Sleep,
+                    badgeColor = colors.onSurfaceVariant,
+                    title = "Pause on Wi-Fi / Resume on Mobile",
+                    subtitle = "Disconnect on trusted Wi-Fi and reconnect on cellular",
+                    checked = appState.autoProfilePauseOnWifi,
+                    onCheckedChange = { enabled ->
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        updateAppState { it.copy(autoProfilePauseOnWifi = enabled) }
+                    },
+                )
+                SettingsInsetDivider()
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = "Trusted Wi-Fi SSID (Optional)",
+                        style = MaterialTheme.typography.titleMedium.copy(fontSize = 13.5.sp),
+                        color = colors.onSurface,
+                    )
+                    val ssidState = rememberTextFieldState(appState.autoProfileTrustedWifiSsid)
+                    LaunchedEffect(appState.autoProfileTrustedWifiSsid) {
+                        if (ssidState.text.toString() != appState.autoProfileTrustedWifiSsid) {
+                            ssidState.edit { replace(0, length, appState.autoProfileTrustedWifiSsid) }
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(colors.surfaceContainerHigh)
+                                .padding(horizontal = 12.dp, vertical = 9.dp),
+                        ) {
+                            if (ssidState.text.isEmpty()) {
+                                Text(
+                                    text = "Blank = any Wi-Fi network",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = colors.outline,
+                                )
+                            }
+                            BasicTextField(
+                                state = ssidState,
+                                textStyle = VlessMonoStyle.copy(fontSize = 12.sp, color = colors.onSurface),
+                                lineLimits = TextFieldLineLimits.SingleLine,
+                                cursorBrush = SolidColor(colors.onSurface),
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(colors.onSurface)
+                                .clickable {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    val saved = ssidState.text.toString().trim()
+                                    updateAppState { it.copy(autoProfileTrustedWifiSsid = saved) }
+                                    scope.launch {
+                                        services.tipNotifier.show(
+                                            if (saved.isBlank()) "Auto-profile matches any Wi-Fi" else "Saved SSID: $saved",
+                                        )
+                                    }
+                                }
+                                .padding(horizontal = 12.dp, vertical = 9.dp),
+                        ) {
+                            Text(
+                                text = "Save",
+                                style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.sp),
+                                color = colors.background,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Section 8: Backup & Restore
+        SettingsSectionLabel(title = "Backup & Restore")
+        LiquidGlassSurface(
+            shape = RoundedCornerShape(22.dp),
+            backdrop = backdrop,
+            blurRadius = 22.dp,
+            containerColor = colors.surfaceContainer,
+            glassAlpha = 0.78f,
+            batterySaverEnabled = batterySaverEnabled,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                DiagnosticNavRow(MiuixIcons.Symbol.Tune, colors.connectedEmerald, "Export Backup (JSON)") {
+                    if (!backupRestoreBusy) {
+                        val current = appState
+                        backupRestoreBusy = true
+                        scope.launch {
+                            try {
+                                runCatching {
+                                    services.appBackupUseCase.export(current)
+                                }.onSuccess { exported ->
+                                    if (exported) services.tipNotifier.show("Backup exported")
+                                }.onFailure { err ->
+                                    services.tipNotifier.show(err.message ?: "Backup export failed")
+                                }
+                            } finally {
+                                backupRestoreBusy = false
+                            }
+                        }
+                    }
+                }
+                SettingsInsetDivider()
+                DiagnosticNavRow(MiuixIcons.Symbol.Refresh, colors.rootBlue, "Restore Backup (JSON)") {
+                    if (!backupRestoreBusy) {
+                        backupRestoreBusy = true
+                        scope.launch {
+                            try {
+                                runCatching {
+                                    services.appBackupUseCase.readRestorePreview()
+                                }.onSuccess { preview ->
+                                    pendingRestorePreview = preview
+                                }.onFailure { err ->
+                                    services.tipNotifier.show(err.message ?: "Failed to read backup")
+                                }
+                            } finally {
+                                backupRestoreBusy = false
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Section 9: Core & Diagnostics
         SettingsSectionLabel(title = "Core & Diagnostics")
         LiquidGlassSurface(
             shape = RoundedCornerShape(22.dp),
@@ -900,6 +1306,126 @@ fun VlessSettingsScreen(
     if (showKeepAliveSheet) {
         KeepAliveConfigSheet(onDismiss = { showKeepAliveSheet = false })
     }
+
+    if (showSimPicker) {
+        val simSheetState = rememberBottomSheetState(
+            initialValue = SheetValue.Hidden,
+            enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
+        )
+        val options = remember(activeCellularIfaces) {
+            listOf("" to "Auto (default active SIM)") + activeCellularIfaces.map { it to it }
+        }
+        ModalBottomSheet(
+            onDismissRequest = { showSimPicker = false },
+            sheetState = simSheetState,
+            containerColor = colors.surfaceContainer,
+            contentColor = colors.onSurface,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = "Dual-SIM Cellular Interface",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = colors.onSurface,
+                )
+                Text(
+                    text = if (activeCellularIfaces.isEmpty()) {
+                        "No active cellular interfaces detected right now. Auto will follow Android's default SIM."
+                    } else {
+                        "Select which cellular interface the Rust keep-alive daemon binds first."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.onSurfaceVariant,
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                options.forEach { (iface, label) ->
+                    val selected = appState.preferredCellularInterface == iface
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (selected) colors.onSurface.copy(alpha = 0.12f) else colors.surfaceContainerHigh)
+                            .clickable {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                updateAppState { it.copy(preferredCellularInterface = iface) }
+                                showSimPicker = false
+                                scope.launch {
+                                    services.tipNotifier.show(
+                                        if (iface.isBlank()) "Cellular interface: Auto" else "Preferred SIM: $iface",
+                                    )
+                                }
+                            }
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = label,
+                            style = VlessMonoStyle.copy(fontSize = 13.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal),
+                            color = colors.onSurface,
+                        )
+                        if (selected) {
+                            Icon(
+                                painter = rememberSymbolPainter(MiuixIcons.Symbol.Ok),
+                                contentDescription = "Selected",
+                                tint = colors.connectedEmerald,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(16.dp))
+            }
+        }
+    }
+
+    SettingsRestoreConfirmDialog(
+        preview = pendingRestorePreview,
+        onDismissRequest = { pendingRestorePreview = null },
+        onRestore = {
+            val restorePreview = pendingRestorePreview
+            if (restorePreview != null && !backupRestoreBusy) {
+                backupRestoreBusy = true
+                scope.launch {
+                    try {
+                        when (val result = services.proxyServiceUseCase.shutdown(appState.runMode)) {
+                            is ProxyServiceResult.Success -> Unit
+                            ProxyServiceResult.MissingServer -> Unit
+                            is ProxyServiceResult.Failed -> {
+                                services.tipNotifier.show(result.error.message ?: "Failed to stop service")
+                                return@launch
+                            }
+                        }
+                        if (appState.enableRootBootScript) {
+                            when (val result = services.rootBootScriptUseCase.uninstall()) {
+                                RootBootScriptResult.Success,
+                                RootBootScriptResult.MissingServer -> Unit
+                                RootBootScriptResult.RootUnavailable -> {
+                                    services.tipNotifier.show("Root access unavailable")
+                                    return@launch
+                                }
+                                is RootBootScriptResult.Failed -> {
+                                    services.tipNotifier.show(result.error.message ?: "Boot script removal failed")
+                                    return@launch
+                                }
+                            }
+                        }
+                        updateAppState { restorePreview.restoredState }
+                        pendingRestorePreview = null
+                        services.tipNotifier.show("Backup restored")
+                    } catch (err: Throwable) {
+                        services.tipNotifier.show(err.message ?: "Restore failed")
+                    } finally {
+                        backupRestoreBusy = false
+                    }
+                }
+            }
+        },
+    )
 }
 
 @Composable

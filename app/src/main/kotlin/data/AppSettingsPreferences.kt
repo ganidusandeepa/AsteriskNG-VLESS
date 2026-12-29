@@ -295,6 +295,34 @@ internal class AppSettingsPreferences(
                 KeyMobileKeepAliveScreenOffBackoff,
                 defaults.mobileKeepAliveScreenOffBackoff,
             ),
+            preferredCellularInterface = preferences.getString(
+                KeyPreferredCellularInterface,
+                defaults.preferredCellularInterface,
+            ) ?: defaults.preferredCellularInterface,
+            monthlyDataLimitGb = preferences.getInt(
+                KeyMonthlyDataLimitGb,
+                defaults.monthlyDataLimitGb,
+            ),
+            enableAutoFailover = preferences.getBoolean(
+                KeyEnableAutoFailover,
+                defaults.enableAutoFailover,
+            ),
+            enableRootKillSwitch = preferences.getBoolean(
+                KeyEnableRootKillSwitch,
+                defaults.enableRootKillSwitch,
+            ),
+            enableNetworkAutoProfile = preferences.getBoolean(
+                KeyEnableNetworkAutoProfile,
+                defaults.enableNetworkAutoProfile,
+            ),
+            autoProfilePauseOnWifi = preferences.getBoolean(
+                KeyAutoProfilePauseOnWifi,
+                defaults.autoProfilePauseOnWifi,
+            ),
+            autoProfileTrustedWifiSsid = preferences.getString(
+                KeyAutoProfileTrustedWifiSsid,
+                defaults.autoProfileTrustedWifiSsid,
+            ) ?: defaults.autoProfileTrustedWifiSsid,
             bpf2SocksBridgePort = preferences.getString(
                 KeyBpf2SocksBridgePort,
                 defaults.bpf2SocksBridgePort,
@@ -410,6 +438,13 @@ internal class AppSettingsPreferences(
             .putInt(KeyMobileKeepAliveIntervalSeconds, state.mobileKeepAliveIntervalSeconds)
             .putBoolean(KeyMobileKeepAliveCellularOnly, state.mobileKeepAliveCellularOnly)
             .putBoolean(KeyMobileKeepAliveScreenOffBackoff, state.mobileKeepAliveScreenOffBackoff)
+            .putString(KeyPreferredCellularInterface, state.preferredCellularInterface)
+            .putInt(KeyMonthlyDataLimitGb, state.monthlyDataLimitGb)
+            .putBoolean(KeyEnableAutoFailover, state.enableAutoFailover)
+            .putBoolean(KeyEnableRootKillSwitch, state.enableRootKillSwitch)
+            .putBoolean(KeyEnableNetworkAutoProfile, state.enableNetworkAutoProfile)
+            .putBoolean(KeyAutoProfilePauseOnWifi, state.autoProfilePauseOnWifi)
+            .putString(KeyAutoProfileTrustedWifiSsid, state.autoProfileTrustedWifiSsid)
             .putString(KeyBpf2SocksBridgePort, state.bpf2SocksBridgePort)
             .putString(KeySocks5ProxyPort, state.socks5ProxyPort)
             .putServiceControl(state.serviceControl)
@@ -649,6 +684,13 @@ private const val KeyMobileKeepAliveCustomHost = "mobile_keep_alive_custom_host"
 private const val KeyMobileKeepAliveIntervalSeconds = "mobile_keep_alive_interval_seconds"
 private const val KeyMobileKeepAliveCellularOnly = "mobile_keep_alive_cellular_only"
 private const val KeyMobileKeepAliveScreenOffBackoff = "mobile_keep_alive_screen_off_backoff"
+private const val KeyPreferredCellularInterface = "preferred_cellular_interface"
+private const val KeyMonthlyDataLimitGb = "monthly_data_limit_gb"
+private const val KeyEnableAutoFailover = "enable_auto_failover"
+private const val KeyEnableRootKillSwitch = "enable_root_kill_switch"
+private const val KeyEnableNetworkAutoProfile = "enable_network_auto_profile"
+private const val KeyAutoProfilePauseOnWifi = "auto_profile_pause_on_wifi"
+private const val KeyAutoProfileTrustedWifiSsid = "auto_profile_trusted_wifi_ssid"
 private const val KeyBpf2SocksBridgePort = "bpf2socks_bridge_port"
 private const val KeySocks5ProxyPort = "socks5_proxy_port"
 private const val KeyServiceControlEnabled = "service_control_enabled"
