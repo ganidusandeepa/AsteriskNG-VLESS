@@ -5,6 +5,7 @@ package features.vless
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 class MonthlyDataUsageStoreTest {
@@ -80,5 +81,33 @@ class MonthlyDataUsageStoreTest {
         assertEquals("DEC 2026", MonthlyDataUsageStore.formatMonthLabel("2026-12"))
         assertEquals("1.50 GB", MonthlyDataUsageStore.formatBytes((1.5 * 1024 * 1024 * 1024).toLong()))
         assertEquals("12.0 MB", MonthlyDataUsageStore.formatBytes(12L * 1024L * 1024L))
+    }
+
+    @Test
+    fun trafficStatsCountersReadLikeProcNetDevAndSkipTheTunnel() {
+        val rx = mapOf("lo" to 9L, "tun0" to 90L, "wlan0" to 3000L, "rmnet_data0" to 1000L, "rmnet_data1" to -1L)
+        val text = PhysicalThroughputSampler.formatInterfaceCounters(rx.keys.toList(), rx::getValue) { rx.getValue(it) / 10 }
+
+        assertEquals(ProcNetDevCounters(1000, 100, 3000, 300), MonthlyDataUsageStore.parseProcNetDevCounters(text!!))
+        assertEquals(4000L, PhysicalThroughputSampler.parseProcNetDevRxBytes(text))
+        assertNull(PhysicalThroughputSampler.formatInterfaceCounters(listOf("wlan0"), { -1L }, { -1L }))
+    }
+
+    @Test
+    fun changingTheCounterSourceAddsNoTraffic() {
+        val previous = MonthlyDataUsageSnapshot(
+            yearMonth = "2026-12",
+            mobileRxBytes = 500L,
+            lastCounterMobileRx = 10_000L,
+        )
+        val reset = with(MonthlyDataUsageStore) { previous.withoutBaseline() }
+        val next = MonthlyDataUsageStore.accumulateDelta(
+            previous = reset,
+            current = ProcNetDevCounters(mobileRx = 99_999L),
+            yearMonth = "2026-12",
+            nowMs = 1L,
+        )
+        assertEquals(500L, next.mobileRxBytes)
+        assertEquals(99_999L, next.lastCounterMobileRx)
     }
 }

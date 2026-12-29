@@ -44,6 +44,8 @@ internal class AppSettingsPreferences(
         }
     }
 
+    fun hasSavedSettings(): Boolean = preferences.all.isNotEmpty()
+
     fun load(): AppState {
         val defaults = AppState()
         val customResourceFiles = preferences.getCustomResourceFileList(

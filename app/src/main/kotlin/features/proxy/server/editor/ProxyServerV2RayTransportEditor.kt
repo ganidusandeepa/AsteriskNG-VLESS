@@ -40,7 +40,11 @@ import features.proxy.server.model.finalMaskText
 import features.proxy.server.model.selectTransport
 import features.proxy.server.model.toCanonicalV2RayTransportType
 import features.proxy.server.model.transportOptions
+import features.proxy.server.usecase.CertificateCheck
 import features.proxy.server.usecase.TlsCertFingerprintFetcher
+import features.proxy.server.usecase.TlsCertFingerprintInfo
+import features.proxy.server.usecase.compareWithSaved
+import features.vless.ui.TrustCertificateDialog
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.SmallTitle
@@ -225,6 +229,23 @@ internal fun LazyListScope.proxySecurity(
             val scope = rememberCoroutineScope()
             var isFetchingPin by remember { mutableStateOf(false) }
             var pinFetchMessage by remember { mutableStateOf<String?>(null) }
+            var pendingCert by remember { mutableStateOf<TlsCertFingerprintInfo?>(null) }
+
+            pendingCert?.let { info ->
+                TrustCertificateDialog(
+                    info = info,
+                    savedPins = params.pcs,
+                    onTrust = { trusted ->
+                        params.pcs = trusted.sha256Hex
+                        pinFetchMessage = "Pinned: ${trusted.sha256Hex.take(16)}..."
+                        pendingCert = null
+                    },
+                    onDismiss = {
+                        pinFetchMessage = "Certificate not pinned"
+                        pendingCert = null
+                    },
+                )
+            }
 
             Column {
                 SmallTitle(text = stringResource(R.string.proxy_editor_tls_settings))
@@ -236,7 +257,7 @@ internal fun LazyListScope.proxySecurity(
                 if (serverHost != null) {
                     BasicComponent(
                         title = if (isFetchingPin) "Fetching SHA-256 fingerprint..." else "Fetch Certificate Fingerprint",
-                        summary = pinFetchMessage ?: "Connects via TLS to read leaf cert SHA-256 pin (pcs)",
+                        summary = pinFetchMessage ?: "Connects via TLS to inspect leaf cert SHA-256 pin (pcs)",
                         enabled = !isFetchingPin,
                         onClick = {
                             val host = serverHost().trim()
@@ -252,8 +273,18 @@ internal fun LazyListScope.proxySecurity(
                                 try {
                                     TlsCertFingerprintFetcher.fetch(host, port, sni)
                                         .onSuccess { info ->
-                                            params.pcs = info.sha256Hex
-                                            pinFetchMessage = "Pinned: ${info.sha256Hex.take(16)}..."
+                                            when (info.compareWithSaved(params.pcs)) {
+                                                CertificateCheck.AlreadyValid -> {
+                                                    pinFetchMessage = "Already trusted by Android (no pin needed)"
+                                                }
+                                                CertificateCheck.SameAsSaved -> {
+                                                    pinFetchMessage = "Matches saved pin: ${info.sha256Hex.take(16)}..."
+                                                }
+                                                CertificateCheck.New,
+                                                CertificateCheck.Changed -> {
+                                                    pendingCert = info
+                                                }
+                                            }
                                         }
                                         .onFailure { err ->
                                             pinFetchMessage = "Failed: ${err.message?.take(64) ?: err.javaClass.simpleName}"

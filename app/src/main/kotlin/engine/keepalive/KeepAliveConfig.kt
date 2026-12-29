@@ -72,7 +72,7 @@ enum class KeepAlivePulseMode(
 
     companion object {
         fun fromId(id: Int): KeepAlivePulseMode {
-            return entries.firstOrNull { it.id == id } ?: Warm
+            return entries.firstOrNull { it.id == id } ?: PingOnly
         }
     }
 }
@@ -86,7 +86,7 @@ data class KeepAliveEndpoint(
 data class KeepAliveConfig(
     val enabled: Boolean = false,
     val mode: KeepAliveTargetMode = KeepAliveTargetMode.AutoBest,
-    val pulseMode: KeepAlivePulseMode = KeepAlivePulseMode.Warm,
+    val pulseMode: KeepAlivePulseMode = KeepAlivePulseMode.PingOnly,
     val customHost: String = "",
     val intervalSeconds: Int = DefaultKeepAliveIntervalSeconds,
     val cellularOnly: Boolean = true,
@@ -159,20 +159,31 @@ data class KeepAliveQuickPreset(
 
 const val MinKeepAliveIntervalSeconds = 3
 const val MaxKeepAliveIntervalSeconds = 600
-const val DefaultKeepAliveIntervalSeconds = 15
+const val DefaultKeepAliveIntervalSeconds = 60
 const val HutchScreenOffIntervalSeconds = 300
+const val ScreenOffKeepAliveIntervalSeconds = 300
 
 val KeepAliveIntervalPresetsSeconds = listOf(5, 10, 15, 30, 60, 120)
 
 val KeepAliveQuickPresets = listOf(
     KeepAliveQuickPreset(
+        id = "low_power",
+        label = "Low Power",
+        subtitle = "Auto Best · 60s (5m off) · 1 KB",
+        mode = KeepAliveTargetMode.AutoBest,
+        customHost = "",
+        intervalSeconds = DefaultKeepAliveIntervalSeconds,
+        pulseMode = KeepAlivePulseMode.PingOnly,
+        cellularOnly = true,
+    ),
+    KeepAliveQuickPreset(
         id = "hutch_lk",
         label = "Hutch LK",
-        subtitle = "oneapp.hutch.lk · 5s (5m off) · 16 KB",
+        subtitle = "oneapp.hutch.lk · 5s (5m off) · 1 KB",
         mode = KeepAliveTargetMode.Custom,
         customHost = "https://oneapp.hutch.lk/",
         intervalSeconds = 5,
-        pulseMode = KeepAlivePulseMode.Light,
+        pulseMode = KeepAlivePulseMode.PingOnly,
         cellularOnly = true,
     ),
 )
@@ -362,25 +373,49 @@ fun parseRootPingLatencyMs(stdout: String): Long? {
 }
 
 /**
- * Computes effective sleep duration between pulses: scales up automatically when screen is off
- * and [screenOffBackoff] is enabled to preserve cellular modem battery (5 min minimum for Hutch LK).
+ * Computes effective sleep duration between pulses: at least 5 minutes while the screen is off
+ * and [screenOffBackoff] is enabled, to preserve cellular modem battery.
  */
 fun effectiveKeepAliveIntervalSeconds(
     baseSeconds: Int,
     isScreenInteractive: Boolean,
     screenOffBackoff: Boolean,
-    customHost: String = "",
+    @Suppress("UNUSED_PARAMETER") customHost: String = "",
 ): Int {
     val clamped = baseSeconds.coerceIn(MinKeepAliveIntervalSeconds, MaxKeepAliveIntervalSeconds)
     if (isScreenInteractive || !screenOffBackoff) {
         return clamped
     }
-    return if (isHutchKeepAliveTarget(customHost)) {
-        maxOf(clamped, HutchScreenOffIntervalSeconds).coerceAtMost(MaxKeepAliveIntervalSeconds)
-    } else {
-        maxOf(clamped * 3, 60).coerceAtMost(MaxKeepAliveIntervalSeconds)
-    }
+    return maxOf(clamped, ScreenOffKeepAliveIntervalSeconds)
 }
+
+/**
+ * Time until the next pulse. Repeated failures back off exponentially so a dead network or server
+ * does not keep the modem awake.
+ */
+fun nextKeepAliveDelaySeconds(
+    config: KeepAliveConfig,
+    isScreenInteractive: Boolean,
+    consecutiveFailures: Int,
+): Int {
+    val interval = effectiveKeepAliveIntervalSeconds(
+        baseSeconds = config.intervalSeconds,
+        isScreenInteractive = isScreenInteractive,
+        screenOffBackoff = config.screenOffBackoff,
+    )
+    if (consecutiveFailures <= 0) return interval
+    val saving = !isScreenInteractive && config.screenOffBackoff
+    val firstRetry = if (saving) 15 else 4
+    val longestRetry = maxOf(interval, if (saving) MaxKeepAliveIntervalSeconds else 60)
+    return (firstRetry shl (consecutiveFailures - 1).coerceAtMost(10)).coerceAtMost(longestRetry)
+}
+
+/** Real mobile traffic since the last pulse already kept the bearer warm. Counters are -1 when unsupported. */
+fun hasRecentMobileTraffic(previousBytes: Long, currentBytes: Long): Boolean {
+    return previousBytes >= 0L && currentBytes - previousBytes >= ActiveTrafficSkipBytes
+}
+
+private const val ActiveTrafficSkipBytes = 8L * 1024L
 
 fun isHutchKeepAliveTarget(target: String): Boolean {
     val host = sanitizeKeepAliveHost(target) ?: return false

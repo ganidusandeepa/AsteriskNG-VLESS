@@ -80,7 +80,10 @@ import engine.proxy.latency.ProxyServerLatencyTestMode
 import engine.proxy.latency.ProxyServerLatencyTestResult
 import features.proxy.server.list.ProxyServerEditResultHandler
 import features.proxy.server.list.proxyServerListMessages
+import features.proxy.server.usecase.CertificateCheck
 import features.proxy.server.usecase.TlsCertFingerprintFetcher
+import features.proxy.server.usecase.TlsCertFingerprintInfo
+import features.proxy.server.usecase.compareWithSaved
 import features.vless.VlessNodeSummary
 import features.vless.parseAndValidateVlessUri
 import kotlinx.coroutines.launch
@@ -138,6 +141,7 @@ fun VlessNodesScreen(
     var isDeletingNode by remember { mutableStateOf(false) }
     var isFetchingCertPin by remember { mutableStateOf(false) }
     var fetchedCertStatus by remember { mutableStateOf<String?>(null) }
+    var pendingTrustCert by remember { mutableStateOf<TlsCertFingerprintInfo?>(null) }
     val latencyResults = remember { mutableStateMapOf<Int, ProxyServerLatencyTestResult>() }
 
     val filteredServers = remember(state.servers, searchQuery) {
@@ -622,12 +626,18 @@ fun VlessNodesScreen(
                                             try {
                                                 val result = TlsCertFingerprintFetcher.fetch(host, port, sni)
                                                 result.onSuccess { info ->
-                                                    importUriDraft = TlsCertFingerprintFetcher.applyPinToVlessUri(
-                                                        importUriDraft,
-                                                        info.sha256Hex,
-                                                    )
-                                                    fetchedCertStatus = "Pinned pcs=${info.sha256Hex.take(12)}... (SNI ${info.sni})"
-                                                    services.tipNotifier.show("Certificate fingerprint pinned")
+                                                    when (info.compareWithSaved(parsedNode.parms.pcs)) {
+                                                        CertificateCheck.AlreadyValid -> {
+                                                            fetchedCertStatus = "Already trusted by Android (no pin needed)"
+                                                        }
+                                                        CertificateCheck.SameAsSaved -> {
+                                                            fetchedCertStatus = "Matches saved pin: ${info.sha256Hex.take(12)}..."
+                                                        }
+                                                        CertificateCheck.New,
+                                                        CertificateCheck.Changed -> {
+                                                            pendingTrustCert = info
+                                                        }
+                                                    }
                                                 }.onFailure { err ->
                                                     fetchedCertStatus = "Fetch failed: ${err.message?.take(60) ?: err.javaClass.simpleName}"
                                                 }
@@ -727,6 +737,29 @@ fun VlessNodesScreen(
                 Spacer(modifier = Modifier.height(14.dp))
             }
         }
+    }
+
+    pendingTrustCert?.let { info ->
+        val existingPcs = remember(importUriDraft) {
+            parseAndValidateVlessUri(importUriDraft).getOrNull()?.parms?.pcs
+        }
+        TrustCertificateDialog(
+            info = info,
+            savedPins = existingPcs,
+            onTrust = { trusted ->
+                importUriDraft = TlsCertFingerprintFetcher.applyPinToVlessUri(
+                    importUriDraft,
+                    trusted.sha256Hex,
+                )
+                fetchedCertStatus = "Pinned pcs=${trusted.sha256Hex.take(12)}... (SNI ${trusted.sni})"
+                pendingTrustCert = null
+                scope.launch { services.tipNotifier.show("Certificate fingerprint pinned") }
+            },
+            onDismiss = {
+                fetchedCertStatus = "Certificate not pinned"
+                pendingTrustCert = null
+            },
+        )
     }
 
     pendingDeleteNode?.let { targetNode ->

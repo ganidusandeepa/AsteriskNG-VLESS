@@ -68,6 +68,7 @@ import app.collectAppState
 import app.navigation.Route
 import engine.keepalive.KeepAliveTargetMode
 import engine.keepalive.formatKeepAliveSpeed
+import features.settings.sheets.sanitizeExternalInterfaces
 import features.settings.usecase.SwitchRunModeResult
 import features.vless.RootTransportMode
 import kotlinx.coroutines.Dispatchers
@@ -520,7 +521,80 @@ fun VlessSettingsScreen(
             }
         }
 
-        // Section 4: Mobile Keep-Alive (No VPN Required)
+        // Section 4: Root VPN Sharing (Hotspot / USB Tethering)
+        SettingsSectionLabel(title = "VPN Sharing (Root Hotspot & USB)")
+        val activeExt = remember(appState.externalInterfaces) {
+            appState.externalInterfaces.sanitizeExternalInterfaces().toSet()
+        }
+        val wifiHotspotPrefixes = listOf("wlan+", "ap+", "softap+")
+        val usbTetherPrefixes = listOf("rndis+", "usb+", "ncm+")
+        val btTetherPrefixes = listOf("bnep+", "bt-pan+")
+        val ethTetherPrefixes = listOf("eth+")
+        fun toggleExtGroup(prefixes: List<String>, enabled: Boolean) {
+            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            updateAppState { current ->
+                val next = if (enabled) {
+                    (current.externalInterfaces + prefixes).sanitizeExternalInterfaces()
+                } else {
+                    current.externalInterfaces.filterNot { it in prefixes }.sanitizeExternalInterfaces()
+                }
+                current.copy(externalInterfaces = next)
+            }
+            if (state.isRunning) {
+                scope.launch {
+                    services.tipNotifier.show("Reconnect VPN to apply sharing change")
+                }
+            }
+        }
+        LiquidGlassSurface(
+            shape = RoundedCornerShape(22.dp),
+            backdrop = backdrop,
+            blurRadius = 22.dp,
+            containerColor = colors.surfaceContainer,
+            glassAlpha = 0.78f,
+            batterySaverEnabled = batterySaverEnabled,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                SettingsSwitchRow(
+                    symbol = MiuixIcons.Symbol.GlobalVpn,
+                    badgeColor = colors.connectedEmerald,
+                    title = "Wi-Fi Hotspot",
+                    subtitle = "Share root VPN over wlan+, ap+, softap+",
+                    checked = wifiHotspotPrefixes.any { it in activeExt },
+                    onCheckedChange = { enabled -> toggleExtGroup(wifiHotspotPrefixes, enabled) },
+                )
+                SettingsInsetDivider()
+                SettingsSwitchRow(
+                    symbol = MiuixIcons.Symbol.ConnectionSpeed,
+                    badgeColor = colors.rootBlue,
+                    title = "USB Tethering",
+                    subtitle = "Share root VPN over rndis+, usb+, ncm+",
+                    checked = usbTetherPrefixes.any { it in activeExt },
+                    onCheckedChange = { enabled -> toggleExtGroup(usbTetherPrefixes, enabled) },
+                )
+                SettingsInsetDivider()
+                SettingsSwitchRow(
+                    symbol = MiuixIcons.Symbol.Tune,
+                    badgeColor = colors.onSurfaceVariant,
+                    title = "Bluetooth Tethering",
+                    subtitle = "Share root VPN over bnep+, bt-pan+",
+                    checked = btTetherPrefixes.any { it in activeExt },
+                    onCheckedChange = { enabled -> toggleExtGroup(btTetherPrefixes, enabled) },
+                )
+                SettingsInsetDivider()
+                SettingsSwitchRow(
+                    symbol = MiuixIcons.Symbol.GridView,
+                    badgeColor = colors.onSurfaceVariant,
+                    title = "Ethernet Sharing",
+                    subtitle = "Share root VPN over eth+",
+                    checked = ethTetherPrefixes.any { it in activeExt },
+                    onCheckedChange = { enabled -> toggleExtGroup(ethTetherPrefixes, enabled) },
+                )
+            }
+        }
+
+        // Section 5: Mobile Keep-Alive (No VPN Required)
         SettingsSectionLabel(title = "Mobile Keep-Alive (No VPN)")
         val kaCfg = keepAliveUi.config
         val kaStat = keepAliveUi.status
@@ -606,7 +680,7 @@ fun VlessSettingsScreen(
                     symbol = MiuixIcons.Symbol.Sleep,
                     badgeColor = colors.onSurfaceVariant,
                     title = "Screen-Off Low-Power Backoff",
-                    subtitle = "3x / 60s min (5 min for Hutch LK) when display is off",
+                    subtitle = "At least 5 min between pulses when display is off",
                     checked = kaCfg.screenOffBackoff,
                     onCheckedChange = { enabled ->
                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
