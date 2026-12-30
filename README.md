@@ -1,6 +1,9 @@
 # AsteriskNG VLESS (`arm64-v8a`)
 
 Root-first VLESS Android client based on AsteriskNG (**full source code on the [`main`](../../tree/main) branch**), featuring:
+- **Keep-Alive Mobile Data Auto-Stop / Auto-Start**
+  - **Auto-Stop on Mobile Data Off:** stops keep-alive automatically (2s debounce for tower/SIM handoffs) when mobile data disconnects
+  - **Auto-Start on Mobile Data On:** starts keep-alive automatically when mobile data connects (both toggles available in **Keep-Alive Sheet** and **Settings → Mobile Keep-Alive**)
 - **11 New Root & Non-Root Enhancements**
   - **Connected Hotspot / USB Clients & Tether Traffic (`RootTetherInspector`):** on-demand Refresh under **Settings → VPN Sharing** reads `/proc/net/arp`, `dnsmasq.leases`, and `/proc/net/dev` (zero polling)
   - **Per-Network Auto-Profiles (`NetworkAutoProfile`):** event-driven `ConnectivityManager.NetworkCallback` pauses on trusted Wi-Fi (optional SSID filter) and resumes on mobile data
@@ -56,9 +59,9 @@ Root-first VLESS Android client based on AsteriskNG (**full source code on the [
 - **R8-minified, resource-shrunk `arm64-v8a` release build** (signed with debug keystore for direct Android install)
 
 ## Download & Install
-- **APK:** [`AsteriskNG-arm64-v8a-release.apk`](./AsteriskNG-arm64-v8a-release.apk) (`arm64-v8a` only, `24.89 MiB` / `26,094,738` bytes)
-- **SHA-256:** `33d6b5015a724144987799a7139120802eba1d866b3580a8b994aefad44e1c74`
+- **APK:** [`AsteriskNG-arm64-v8a-release.apk`](./AsteriskNG-arm64-v8a-release.apk) (`arm64-v8a` only, `24.89 MiB` / `26,096,074` bytes)
+- **SHA-256:** `41a1883e48774c53b1a940cf0381ef75b859f890f05e9dcec5ab9c8d7baa8c56`
 - **Source Code:** [`main` branch](../../tree/main)
-- **Tests / Lint:** 17/17 Rust tests, 70/70 Android unit tests (18 suites), 0 lint errors (16 warnings, 1 hint)
+- **Tests / Lint:** 17/17 Rust tests, 71/71 Android unit tests (18 suites), 0 lint errors (16 warnings, 1 note)
 
 > **Note on TLS / `allowInsecure`:** Bundled Xray-core v26.12.25 permanently removed `"allowInsecure": true`. Legacy `insecure=1` / `allowInsecure=1` VLESS links now auto-convert on import using `verifyPeerCertByName` (`vcn`) when `sni != host`; if a server uses a **self-signed** certificate, add `&pcs=<SHA256_HEX>` for certificate pinning.
