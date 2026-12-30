@@ -791,6 +791,30 @@ fun VlessSettingsScreen(
                         keepAliveController.setScreenOffBackoff(enabled)
                     },
                 )
+                SettingsInsetDivider()
+                SettingsSwitchRow(
+                    symbol = MiuixIcons.Symbol.Power,
+                    badgeColor = colors.errorRed,
+                    title = "Auto-Stop on Mobile Data Off",
+                    subtitle = "Stop keep-alive when mobile data disconnects",
+                    checked = kaCfg.autoStopOnMobileDisconnect,
+                    onCheckedChange = { enabled ->
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        keepAliveController.setAutoStopOnMobileDisconnect(enabled)
+                    },
+                )
+                SettingsInsetDivider()
+                SettingsSwitchRow(
+                    symbol = MiuixIcons.Symbol.Activity,
+                    badgeColor = colors.connectedEmerald,
+                    title = "Auto-Start on Mobile Data On",
+                    subtitle = "Start keep-alive when mobile data connects",
+                    checked = kaCfg.autoStartOnMobileConnect,
+                    onCheckedChange = { enabled ->
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        keepAliveController.setAutoStartOnMobileConnect(enabled)
+                    },
+                )
             }
         }
 

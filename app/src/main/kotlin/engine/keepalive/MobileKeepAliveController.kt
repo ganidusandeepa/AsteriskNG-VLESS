@@ -7,6 +7,10 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.os.PowerManager
 import androidx.core.content.ContextCompat
 import app.AppState
@@ -40,6 +44,10 @@ internal class MobileKeepAliveController(
     private val statusFlow = MutableStateFlow(KeepAliveStatusSnapshot())
     private val pulseNonce = AtomicLong(1L)
     private val powerManager: PowerManager? = appContext.getSystemService(PowerManager::class.java)
+    private val connectivityManager: ConnectivityManager? =
+        appContext.getSystemService(ConnectivityManager::class.java)
+
+    private val activeCellularNetworks = HashSet<Network>()
 
     @Volatile
     private var usingRustMode = false
@@ -54,10 +62,14 @@ internal class MobileKeepAliveController(
     private var screenReceiverRegistered = false
 
     @Volatile
+    private var mobileCallbackRegistered = false
+
+    @Volatile
     private var uiActive = true
 
     private var rustPollJob: Job? = null
     private var reconcileJob: Job? = null
+    private var mobileDisconnectJob: Job? = null
 
     val configFlow: StateFlow<KeepAliveConfig> = stateStore.state
         .map { state -> state.toKeepAliveConfig() }
@@ -130,6 +142,28 @@ internal class MobileKeepAliveController(
         }
     }
 
+    private val mobileDataCallback = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) {
+            val hasCellular = synchronized(activeCellularNetworks) {
+                activeCellularNetworks.add(network)
+                activeCellularNetworks.isNotEmpty()
+            }
+            if (hasCellular) {
+                handleMobileDataChanged(connected = true)
+            }
+        }
+
+        override fun onLost(network: Network) {
+            val hasCellular = synchronized(activeCellularNetworks) {
+                activeCellularNetworks.remove(network)
+                activeCellularNetworks.isNotEmpty()
+            }
+            if (!hasCellular) {
+                handleMobileDataChanged(connected = false)
+            }
+        }
+    }
+
     init {
         screenInteractive = try {
             powerManager?.isInteractive ?: true
@@ -164,6 +198,7 @@ internal class MobileKeepAliveController(
             screenReceiverRegistered = false
         }
         val initial = stateStore.state.value.toKeepAliveConfig()
+        syncMobileDataMonitor(initial)
         if (initial.enabled) {
             reconcile(initial)
         }
@@ -174,6 +209,7 @@ internal class MobileKeepAliveController(
         rustPollJob = null
         reconcileJob?.cancel()
         reconcileJob = null
+        unregisterMobileDataMonitor()
         if (receiverRegistered) {
             receiverRegistered = false
             try {
@@ -220,6 +256,14 @@ internal class MobileKeepAliveController(
         updateConfig { it.copy(mobileKeepAliveScreenOffBackoff = enabled) }
     }
 
+    fun setAutoStopOnMobileDisconnect(enabled: Boolean) {
+        updateConfig { it.copy(mobileKeepAliveAutoStopOnDisconnect = enabled) }
+    }
+
+    fun setAutoStartOnMobileConnect(enabled: Boolean) {
+        updateConfig { it.copy(mobileKeepAliveAutoStartOnConnect = enabled) }
+    }
+
     fun applyPreset(preset: KeepAliveQuickPreset) {
         val normalized = normalizeKeepAliveTargetInput(preset.customHost) ?: preset.customHost.trim()
         val clampedInterval = preset.intervalSeconds.coerceIn(MinKeepAliveIntervalSeconds, MaxKeepAliveIntervalSeconds)
@@ -248,10 +292,15 @@ internal class MobileKeepAliveController(
         stateStore.update(transform)
         val next = stateStore.state.value.toKeepAliveConfig()
         pulseNonce.incrementAndGet()
+        syncMobileDataMonitor(next)
         reconcile(next)
     }
 
-    private fun reconcile(config: KeepAliveConfig, forcePulse: Boolean = false) {
+    private fun reconcile(
+        config: KeepAliveConfig,
+        forcePulse: Boolean = false,
+        stoppedLabel: String = "Stopped",
+    ) {
         reconcileJob?.cancel()
         reconcileJob = appScope.launch {
             try {
@@ -261,7 +310,7 @@ internal class MobileKeepAliveController(
                     rustPollJob = null
                     rustDaemon.stop()
                     MobileKeepAliveService.stop(appContext)
-                    statusFlow.value = KeepAliveStatusSnapshot(isRunning = false, networkLabel = "Stopped")
+                    statusFlow.value = KeepAliveStatusSnapshot(isRunning = false, networkLabel = stoppedLabel)
                     return@launch
                 }
 
@@ -348,6 +397,105 @@ internal class MobileKeepAliveController(
         statusFlow.value = next.copy(recentSamples = updatedSamples)
     }
 
+    private fun syncMobileDataMonitor(config: KeepAliveConfig) {
+        val needed = config.autoStopOnMobileDisconnect || config.autoStartOnMobileConnect
+        if (!needed) {
+            unregisterMobileDataMonitor()
+            return
+        }
+        val cm = connectivityManager ?: return
+        if (!mobileCallbackRegistered) {
+            seedActiveCellularNetworks(cm)
+            val request = NetworkRequest.Builder()
+                .addTransportType(NetworkCapabilities.TRANSPORT_CELLULAR)
+                .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                .build()
+            try {
+                cm.registerNetworkCallback(request, mobileDataCallback)
+                mobileCallbackRegistered = true
+            } catch (_: Throwable) {
+                mobileCallbackRegistered = false
+            }
+        }
+    }
+
+    private fun unregisterMobileDataMonitor() {
+        mobileDisconnectJob?.cancel()
+        mobileDisconnectJob = null
+        synchronized(activeCellularNetworks) {
+            activeCellularNetworks.clear()
+        }
+        if (mobileCallbackRegistered) {
+            mobileCallbackRegistered = false
+            try {
+                connectivityManager?.unregisterNetworkCallback(mobileDataCallback)
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    private fun seedActiveCellularNetworks(cm: ConnectivityManager) {
+        val matched = try {
+            @Suppress("DEPRECATION")
+            cm.allNetworks.filter { network ->
+                val caps = cm.getNetworkCapabilities(network) ?: return@filter false
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) &&
+                    caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            }
+        } catch (_: Throwable) {
+            emptyList()
+        }
+        synchronized(activeCellularNetworks) {
+            activeCellularNetworks.clear()
+            activeCellularNetworks.addAll(matched)
+        }
+    }
+
+    private fun handleMobileDataChanged(connected: Boolean) {
+        if (connected) {
+            mobileDisconnectJob?.cancel()
+            mobileDisconnectJob = null
+            applyMobileDataPolicy(connected = true)
+        } else {
+            // Debounce brief cellular handoffs / Dual-SIM flips before auto-stopping.
+            mobileDisconnectJob?.cancel()
+            mobileDisconnectJob = appScope.launch {
+                delay(2_000L)
+                val stillDisconnected = synchronized(activeCellularNetworks) {
+                    activeCellularNetworks.isEmpty()
+                }
+                if (stillDisconnected) {
+                    applyMobileDataPolicy(connected = false)
+                }
+            }
+        }
+    }
+
+    private fun applyMobileDataPolicy(connected: Boolean) {
+        val current = stateStore.state.value.toKeepAliveConfig()
+        when (
+            evaluateKeepAliveMobileDataAction(
+                mobileDataConnected = connected,
+                isEnabled = current.enabled,
+                autoStopOnDisconnect = current.autoStopOnMobileDisconnect,
+                autoStartOnConnect = current.autoStartOnMobileConnect,
+            )
+        ) {
+            KeepAliveMobileDataAction.AutoStop -> {
+                stateStore.update { it.copy(enableMobileKeepAlive = false) }
+                val next = stateStore.state.value.toKeepAliveConfig()
+                reconcile(next, stoppedLabel = "Stopped (No Mobile Data)")
+            }
+            KeepAliveMobileDataAction.AutoStart -> {
+                stateStore.update { it.copy(enableMobileKeepAlive = true) }
+                val next = stateStore.state.value.toKeepAliveConfig()
+                pulseNonce.incrementAndGet()
+                reconcile(next)
+            }
+            KeepAliveMobileDataAction.None -> Unit
+        }
+    }
+
     private fun reportStartBlocked() {
         statusFlow.value = statusFlow.value.copy(
             isRunning = false,
@@ -366,6 +514,8 @@ private fun AppState.toKeepAliveConfig(): KeepAliveConfig {
         intervalSeconds = mobileKeepAliveIntervalSeconds,
         cellularOnly = mobileKeepAliveCellularOnly,
         screenOffBackoff = mobileKeepAliveScreenOffBackoff,
+        autoStopOnMobileDisconnect = mobileKeepAliveAutoStopOnDisconnect,
+        autoStartOnMobileConnect = mobileKeepAliveAutoStartOnConnect,
         preferredIface = preferredCellularInterface,
     )
 }

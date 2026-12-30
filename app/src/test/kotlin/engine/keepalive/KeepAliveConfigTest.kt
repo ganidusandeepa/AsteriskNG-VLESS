@@ -298,5 +298,70 @@ class KeepAliveConfigTest {
         assertTrue(kv.contains("pulse_bytes=1024"))
         assertTrue(kv.contains("cellular_only=1"))
     }
+
+    @Test
+    fun evaluateKeepAliveMobileDataAction_handlesStopAndStartPolicies() {
+        val defaults = KeepAliveConfig()
+        assertFalse(defaults.autoStopOnMobileDisconnect)
+        assertFalse(defaults.autoStartOnMobileConnect)
+
+        // Disconnect while enabled
+        assertEquals(
+            KeepAliveMobileDataAction.AutoStop,
+            evaluateKeepAliveMobileDataAction(
+                mobileDataConnected = false,
+                isEnabled = true,
+                autoStopOnDisconnect = true,
+                autoStartOnConnect = false,
+            ),
+        )
+        assertEquals(
+            KeepAliveMobileDataAction.None,
+            evaluateKeepAliveMobileDataAction(
+                mobileDataConnected = false,
+                isEnabled = true,
+                autoStopOnDisconnect = false,
+                autoStartOnConnect = true,
+            ),
+        )
+        assertEquals(
+            KeepAliveMobileDataAction.None,
+            evaluateKeepAliveMobileDataAction(
+                mobileDataConnected = false,
+                isEnabled = false,
+                autoStopOnDisconnect = true,
+                autoStartOnConnect = true,
+            ),
+        )
+
+        // Connect while disabled
+        assertEquals(
+            KeepAliveMobileDataAction.AutoStart,
+            evaluateKeepAliveMobileDataAction(
+                mobileDataConnected = true,
+                isEnabled = false,
+                autoStopOnDisconnect = false,
+                autoStartOnConnect = true,
+            ),
+        )
+        assertEquals(
+            KeepAliveMobileDataAction.None,
+            evaluateKeepAliveMobileDataAction(
+                mobileDataConnected = true,
+                isEnabled = false,
+                autoStopOnDisconnect = true,
+                autoStartOnConnect = false,
+            ),
+        )
+        assertEquals(
+            KeepAliveMobileDataAction.None,
+            evaluateKeepAliveMobileDataAction(
+                mobileDataConnected = true,
+                isEnabled = true,
+                autoStopOnDisconnect = true,
+                autoStartOnConnect = true,
+            ),
+        )
+    }
 }
 

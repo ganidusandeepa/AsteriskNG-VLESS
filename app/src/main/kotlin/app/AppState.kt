@@ -150,6 +150,8 @@ data class AppState(
     val mobileKeepAliveIntervalSeconds: Int = 60,
     val mobileKeepAliveCellularOnly: Boolean = true,
     val mobileKeepAliveScreenOffBackoff: Boolean = true,
+    val mobileKeepAliveAutoStopOnDisconnect: Boolean = false,
+    val mobileKeepAliveAutoStartOnConnect: Boolean = false,
     val preferredCellularInterface: String = "",
     val monthlyDataLimitGb: Int = 0,
     val enableAutoFailover: Boolean = false,

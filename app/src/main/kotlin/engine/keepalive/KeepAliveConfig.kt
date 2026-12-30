@@ -91,10 +91,33 @@ data class KeepAliveConfig(
     val intervalSeconds: Int = DefaultKeepAliveIntervalSeconds,
     val cellularOnly: Boolean = true,
     val screenOffBackoff: Boolean = true,
+    val autoStopOnMobileDisconnect: Boolean = false,
+    val autoStartOnMobileConnect: Boolean = false,
     val preferredIface: String = "",
 ) {
     val sanitizedIntervalSeconds: Int
         get() = intervalSeconds.coerceIn(MinKeepAliveIntervalSeconds, MaxKeepAliveIntervalSeconds)
+}
+
+enum class KeepAliveMobileDataAction {
+    None,
+    AutoStop,
+    AutoStart,
+}
+
+/**
+ * Pure policy helper deciding whether Keep-Alive should auto-stop or auto-start
+ * when mobile data connectivity transitions.
+ */
+fun evaluateKeepAliveMobileDataAction(
+    mobileDataConnected: Boolean,
+    isEnabled: Boolean,
+    autoStopOnDisconnect: Boolean,
+    autoStartOnConnect: Boolean,
+): KeepAliveMobileDataAction = when {
+    !mobileDataConnected && isEnabled && autoStopOnDisconnect -> KeepAliveMobileDataAction.AutoStop
+    mobileDataConnected && !isEnabled && autoStartOnConnect -> KeepAliveMobileDataAction.AutoStart
+    else -> KeepAliveMobileDataAction.None
 }
 
 data class KeepAliveProbeSample(

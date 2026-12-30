@@ -295,6 +295,14 @@ internal class AppSettingsPreferences(
                 KeyMobileKeepAliveScreenOffBackoff,
                 defaults.mobileKeepAliveScreenOffBackoff,
             ),
+            mobileKeepAliveAutoStopOnDisconnect = preferences.getBoolean(
+                KeyMobileKeepAliveAutoStopOnDisconnect,
+                defaults.mobileKeepAliveAutoStopOnDisconnect,
+            ),
+            mobileKeepAliveAutoStartOnConnect = preferences.getBoolean(
+                KeyMobileKeepAliveAutoStartOnConnect,
+                defaults.mobileKeepAliveAutoStartOnConnect,
+            ),
             preferredCellularInterface = preferences.getString(
                 KeyPreferredCellularInterface,
                 defaults.preferredCellularInterface,
@@ -438,6 +446,8 @@ internal class AppSettingsPreferences(
             .putInt(KeyMobileKeepAliveIntervalSeconds, state.mobileKeepAliveIntervalSeconds)
             .putBoolean(KeyMobileKeepAliveCellularOnly, state.mobileKeepAliveCellularOnly)
             .putBoolean(KeyMobileKeepAliveScreenOffBackoff, state.mobileKeepAliveScreenOffBackoff)
+            .putBoolean(KeyMobileKeepAliveAutoStopOnDisconnect, state.mobileKeepAliveAutoStopOnDisconnect)
+            .putBoolean(KeyMobileKeepAliveAutoStartOnConnect, state.mobileKeepAliveAutoStartOnConnect)
             .putString(KeyPreferredCellularInterface, state.preferredCellularInterface)
             .putInt(KeyMonthlyDataLimitGb, state.monthlyDataLimitGb)
             .putBoolean(KeyEnableAutoFailover, state.enableAutoFailover)
@@ -684,6 +694,8 @@ private const val KeyMobileKeepAliveCustomHost = "mobile_keep_alive_custom_host"
 private const val KeyMobileKeepAliveIntervalSeconds = "mobile_keep_alive_interval_seconds"
 private const val KeyMobileKeepAliveCellularOnly = "mobile_keep_alive_cellular_only"
 private const val KeyMobileKeepAliveScreenOffBackoff = "mobile_keep_alive_screen_off_backoff"
+private const val KeyMobileKeepAliveAutoStopOnDisconnect = "mobile_keep_alive_auto_stop_on_disconnect"
+private const val KeyMobileKeepAliveAutoStartOnConnect = "mobile_keep_alive_auto_start_on_connect"
 private const val KeyPreferredCellularInterface = "preferred_cellular_interface"
 private const val KeyMonthlyDataLimitGb = "monthly_data_limit_gb"
 private const val KeyEnableAutoFailover = "enable_auto_failover"

@@ -717,6 +717,86 @@ fun KeepAliveConfigSheet(
                         ),
                     )
                 }
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp)
+                        .height(0.7.dp)
+                        .background(colors.hairlineDivider),
+                )
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { keepAlive.setAutoStopOnMobileDisconnect(!config.autoStopOnMobileDisconnect) }
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = "Auto-Stop on Mobile Data Off",
+                            style = MaterialTheme.typography.titleMedium.copy(fontSize = 14.sp),
+                            color = colors.onSurface,
+                        )
+                        Text(
+                            text = "Stop keep-alive automatically when mobile data disconnects",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.onSurfaceVariant,
+                        )
+                    }
+                    Switch(
+                        checked = config.autoStopOnMobileDisconnect,
+                        onCheckedChange = { keepAlive.setAutoStopOnMobileDisconnect(it) },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = Color.White,
+                            checkedTrackColor = colors.connectedEmerald,
+                            uncheckedThumbColor = colors.onSurfaceVariant,
+                            uncheckedTrackColor = colors.surfaceContainerHigh,
+                            uncheckedBorderColor = Color.Transparent,
+                        ),
+                    )
+                }
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp)
+                        .height(0.7.dp)
+                        .background(colors.hairlineDivider),
+                )
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { keepAlive.setAutoStartOnMobileConnect(!config.autoStartOnMobileConnect) }
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = "Auto-Start on Mobile Data On",
+                            style = MaterialTheme.typography.titleMedium.copy(fontSize = 14.sp),
+                            color = colors.onSurface,
+                        )
+                        Text(
+                            text = "Start keep-alive automatically when mobile data connects",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.onSurfaceVariant,
+                        )
+                    }
+                    Switch(
+                        checked = config.autoStartOnMobileConnect,
+                        onCheckedChange = { keepAlive.setAutoStartOnMobileConnect(it) },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = Color.White,
+                            checkedTrackColor = colors.connectedEmerald,
+                            uncheckedThumbColor = colors.onSurfaceVariant,
+                            uncheckedTrackColor = colors.surfaceContainerHigh,
+                            uncheckedBorderColor = Color.Transparent,
+                        ),
+                    )
+                }
             }
 
             Button(
