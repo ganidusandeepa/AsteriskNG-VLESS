@@ -1,9 +1,9 @@
 # AsteriskNG VLESS (`arm64-v8a`)
 
 Root-first VLESS Android client based on AsteriskNG (**full source code on the [`main`](../../tree/main) branch**), featuring:
-- **Pure AMOLED Theme + Full Stitch M3E Layouts/Animations & Hutch LK 404 Fix**
-  - Restored pure pixel-off `#000000` / `#FFFFFF` AMOLED palette (vivid `#22C55E`/`#F59E0B`/`#EF4444` strictly for semantic status)
-  - Full Stitch layouts & M3E motion (`0 FPS` idle): 3-segment spring **Root Engine** pill bar (`eBPF | ✓ TProxy | TUN`), `VlessM3Switch` checkmark toggles with animated thumb morph, one-shot `m3StaggerEnter` spring entrances, **3-column Carrier Presets grid** + tinted rule icon badges in **Keep-Alive Sheet**, labeled **`Edit` / `QR` / outlined red `Delete`** pills + inverted white **`+ Import`** in **Nodes**, inverted white **Routing** segmented pill, distinct icons across **Settings**, and crisp white/emerald **ThroughputSparkline**
+- **Full Stitch Material 3 Expressive Dark UI (`projects/8608726843549178542`) & Hutch LK 404 Fix**
+  - Exact Stitch tonal dark palette (`#0C0E10` → `#111416` → `#171A1D` → `#1C2023` → `#22262A`), sage-emerald `#AAD0AB` / `#395A3D` / `#27472C`, slate `#B9C8DE` / `#2E3C4E`, amber `#FFB148`, coral `#FF716A`, `#E2E6EB` / `#A8ABB0` text
+  - Full Stitch layouts & M3E motion (`0 FPS` idle): tonal floating dock (`surfaceContainerHigh/94%` + slate active lens), sage 3-segment spring **Root Engine** bar (`eBPF | ✓ TProxy | TUN`), `VlessM3Switch` & `AppleCapsuleSwitch` (dark forest thumb + `#C7EDC7` checkmark), one-shot `m3StaggerEnter` entrances, **3-column Carrier Presets grid** (sage active `Hutch LK`) + tinted rule icon badges + solid sage `Pulse` button in **Keep-Alive Sheet**, sage **`+ Import`** + **`Edit` / `QR` / coral `Delete`** pills in **Nodes**, slate **`Global | Whitelist | Blacklist`** segmented control in **Routing**, distinct icons + sage `Save` in **Settings**, amber `Use VPN Mode` pill, sage/slate usage bars & sage gradient `ThroughputSparkline`
   - **Hutch LK HTTP 404 Fix:** accepts HTTP `404` as a live cellular bearer response specifically on custom Hutch targets (`oneapp.hutch.lk` / `*.hutch.lk`) in both rebuilt `libasterisk_keepalive.so` and `KeepAliveProbe.kt`, tagged as `Live` instead of failing
 - **Keep-Alive Mobile Data Auto-Stop / Auto-Start**
   - **Auto-Stop on Mobile Data Off:** stops keep-alive automatically (2s debounce for tower/SIM handoffs) when mobile data disconnects
@@ -63,8 +63,8 @@ Root-first VLESS Android client based on AsteriskNG (**full source code on the [
 - **R8-minified, resource-shrunk `arm64-v8a` release build** (signed with debug keystore for direct Android install)
 
 ## Download & Install
-- **APK:** [`AsteriskNG-arm64-v8a-release.apk`](./AsteriskNG-arm64-v8a-release.apk) (`arm64-v8a` only, `24.89 MiB` / `26,101,922` bytes)
-- **SHA-256:** `855557b2a0298037d2bd51cd740022c8c770c831d3c64a95f1e738309f3c1c9e`
+- **APK:** [`AsteriskNG-arm64-v8a-release.apk`](./AsteriskNG-arm64-v8a-release.apk) (`arm64-v8a` only, `24.90 MiB` / `26,104,610` bytes)
+- **SHA-256:** `12612a5c30e3bfb0ff46dcac01b307282624591691b61bb230a6671b84338632`
 - **Source Code:** [`main` branch](../../tree/main)
 - **Tests / Lint:** 17/17 Rust tests, 71/71 Android unit tests (18 suites), 0 lint errors (16 warnings, 1 note)
 
