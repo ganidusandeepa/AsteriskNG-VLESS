@@ -32,8 +32,6 @@ import features.vless.VpnExitIpChecker
 import features.vless.VpnExitIpInfo
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import top.yukonga.miuix.kmp.icon.symbol.Copy
-import top.yukonga.miuix.kmp.icon.symbol.Refresh
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -51,6 +49,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -71,8 +70,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -93,11 +95,13 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -109,11 +113,6 @@ import app.modes.ProxyAppListModeBlacklist
 import app.modes.ProxyAppListModeGlobal
 import app.modes.ProxyAppListModeWhitelist
 import app.navigation.Route
-import com.airbnb.lottie.compose.LottieAnimation
-import com.airbnb.lottie.compose.LottieCompositionSpec
-import com.airbnb.lottie.compose.LottieConstants
-import com.airbnb.lottie.compose.animateLottieCompositionAsState
-import com.airbnb.lottie.compose.rememberLottieComposition
 import engine.keepalive.formatKeepAliveSpeed
 import engine.proxy.ProxyServiceResult
 import engine.proxy.latency.ProxyServerLatencyTestMode
@@ -124,14 +123,6 @@ import features.vless.VlessNodeSummary
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.blur.Backdrop
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.symbol.Activity
-import top.yukonga.miuix.kmp.icon.symbol.ArrowDown
-import top.yukonga.miuix.kmp.icon.symbol.AuthenticityCheck
-import top.yukonga.miuix.kmp.icon.symbol.BatteryPowerSavingMode
-import top.yukonga.miuix.kmp.icon.symbol.ChevronForward
-import top.yukonga.miuix.kmp.icon.symbol.GridView
-import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 
 @Composable
 fun VlessHomeScreen(
@@ -371,20 +362,33 @@ fun VlessHomeScreen(
         }
     }
 
-    // Dynamic Island top status label
-    val dynamicCapsuleText = when {
-        isConnecting -> "Handshaking…"
-        isTestingLatency -> "Testing RTT…"
-        state.activeNormalVpn.hasActiveNormalVpn -> "Coexist · ${state.activeNormalVpn.interfaceNames.firstOrNull() ?: "tun0"}"
-        state.isRootMode && state.rootAvailable != false -> "Root Ready"
-        state.isRootMode -> "No Root"
-        else -> "VpnService"
+    // Top status pill text matching Stitch ("ROOT OK" / "NO ROOT" / "VPN MODE")
+    val headerPillText = when {
+        isConnecting -> "CONNECTING"
+        isTestingLatency -> "TESTING RTT"
+        state.activeNormalVpn.hasActiveNormalVpn -> "COEXIST"
+        state.isRootMode && state.rootAvailable != false -> "ROOT OK"
+        state.isRootMode -> "NO ROOT"
+        else -> "VPN MODE"
     }
-    val dynamicDotColor = when {
-        isConnecting || isTestingLatency -> colors.rootBlue
+    val headerSubtitleText = when {
+        state.isRootMode -> "VLESS · Root eBPF / ${state.transportMode.shortLabel()}"
+        else -> "VLESS · Android VpnService"
+    }
+    val headerDotColor = when {
+        isConnecting || isTestingLatency -> colors.secondary
         state.isRootMode && state.rootAvailable == false -> colors.errorRed
-        state.isRunning || state.rootAvailable == true -> colors.connectedEmerald
-        else -> colors.latencyAmber
+        else -> colors.connectedEmerald
+    }
+    val headerPillBg = when {
+        state.isRootMode && state.rootAvailable == false -> colors.errorContainer
+        isConnecting || isTestingLatency -> colors.secondaryContainer
+        else -> colors.primaryContainer.copy(alpha = 0.65f)
+    }
+    val headerPillFg = when {
+        state.isRootMode && state.rootAvailable == false -> colors.onErrorContainer
+        isConnecting || isTestingLatency -> colors.onSecondaryContainer
+        else -> colors.onPrimaryContainer
     }
 
     Column(
@@ -392,140 +396,54 @@ fun VlessHomeScreen(
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
             .padding(
-                top = contentPadding.calculateTopPadding() + 12.dp,
-                start = 20.dp,
-                end = 20.dp,
-                bottom = contentPadding.calculateBottomPadding() + 108.dp,
+                top = contentPadding.calculateTopPadding() + 14.dp,
+                start = 16.dp,
+                end = 16.dp,
+                bottom = contentPadding.calculateBottomPadding() + 104.dp,
             ),
-        verticalArrangement = Arrangement.spacedBy(13.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        // Top Header Bar with Dynamic Island-Style Expanding Status Capsule
+        // Stitch Top Header: Bold "Asterisk" + compact subtitle + single "● ROOT OK" pill
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Text(
-                text = "Asterisk",
-                style = MaterialTheme.typography.titleLarge,
-                color = colors.onSurface,
-                maxLines = 1,
-            )
-
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                LiquidGlassSurface(
-                    shape = RoundedCornerShape(50),
-                    backdrop = backdrop,
-                    blurRadius = 18.dp,
-                    containerColor = colors.surfaceContainer,
-                    glassAlpha = 0.88f,
-                    batterySaverEnabled = batterySaverEnabled,
-                    modifier = Modifier
-                        .tactileClickable { onNavigateToSettings() }
-                        .animateContentSize(
-                            animationSpec = spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMedium),
-                        ),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(6.5.dp)
-                                .clip(CircleShape)
-                                .background(dynamicDotColor),
-                        )
-                        AnimatedContent(
-                            targetState = dynamicCapsuleText,
-                            transitionSpec = { fadeIn(tween(150)) togetherWith fadeOut(tween(120)) },
-                            label = "dynamic-island-label",
-                        ) { label ->
-                            Text(
-                                text = label,
-                                style = VlessMonoStyle.copy(fontSize = 11.sp, fontWeight = FontWeight.SemiBold),
-                                color = colors.onSurface,
-                                maxLines = 1,
-                            )
-                        }
-                    }
-                }
-
-                LiquidGlassSurface(
-                    shape = CircleShape,
-                    backdrop = backdrop,
-                    blurRadius = 18.dp,
-                    containerColor = colors.surfaceContainer,
-                    glassAlpha = 0.88f,
-                    batterySaverEnabled = batterySaverEnabled,
-                    modifier = Modifier
-                        .size(34.dp)
-                        .tactileClickable { navigator.push(Route.CoreLogs) },
-                ) {
-                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Icon(
-                            painter = rememberSymbolPainter(MiuixIcons.Symbol.Activity),
-                            contentDescription = "Core Logs",
-                            tint = colors.onSurfaceVariant,
-                            modifier = Modifier.size(16.dp),
-                        )
-                    }
-                }
-
-                LiquidGlassSurface(
-                    shape = CircleShape,
-                    backdrop = backdrop,
-                    blurRadius = 18.dp,
-                    containerColor = if (state.lowBatteryModeEnabled) {
-                        colors.rootBlue.copy(alpha = 0.16f)
-                    } else {
-                        colors.surfaceContainer
-                    },
-                    glassAlpha = 0.88f,
-                    borderColor = if (state.lowBatteryModeEnabled) {
-                        colors.rootBlue.copy(alpha = 0.36f)
-                    } else {
-                        colors.glassBorder
-                    },
-                    batterySaverEnabled = batterySaverEnabled,
-                    modifier = Modifier
-                        .size(34.dp)
-                        .tactileClickable {
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            val next = !state.lowBatteryModeEnabled
-                            controller.setLowBatteryMode(next)
-                            scope.launch {
-                                services.tipNotifier.show(
-                                    if (next) "Deep Sleep enabled" else "Deep Sleep disabled",
-                                )
-                            }
-                        },
-                ) {
-                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Icon(
-                            painter = rememberSymbolPainter(MiuixIcons.Symbol.BatteryPowerSavingMode),
-                            contentDescription = "Deep Sleep",
-                            tint = if (state.lowBatteryModeEnabled) colors.rootBlue else colors.onSurfaceVariant,
-                            modifier = Modifier.size(16.dp),
-                        )
-                    }
-                }
+            Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                Text(
+                    text = "Asterisk",
+                    style = MaterialTheme.typography.displaySmall,
+                    color = colors.onSurface,
+                    maxLines = 1,
+                )
+                Text(
+                    text = headerSubtitleText,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.onSurfaceVariant,
+                    maxLines = 1,
+                )
             }
+
+            M3StatusPill(
+                text = headerPillText,
+                containerColor = headerPillBg,
+                contentColor = headerPillFg,
+                dotColor = headerDotColor,
+                borderColor = headerDotColor.copy(alpha = 0.35f),
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .tactileClickable { onNavigateToSettings() },
+            )
         }
 
+        // Amber Root Unavailable Fallback Banner
         if (state.isRootMode && state.rootAvailable == false) {
-            LiquidGlassSurface(
-                shape = RoundedCornerShape(18.dp),
-                backdrop = backdrop,
-                blurRadius = 18.dp,
-                containerColor = colors.latencyAmber.copy(alpha = 0.12f),
-                glassAlpha = 0.88f,
-                borderColor = colors.latencyAmber.copy(alpha = 0.34f),
-                batterySaverEnabled = batterySaverEnabled,
+            M3TonalCard(
+                shape = RoundedCornerShape(16.dp),
+                containerColor = colors.tertiaryContainer.copy(alpha = 0.42f),
+                borderColor = colors.latencyAmber.copy(alpha = 0.45f),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Row(
@@ -533,228 +451,151 @@ fun VlessHomeScreen(
                         .fillMaxWidth()
                         .padding(horizontal = 14.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_ms_admin_panel_settings),
+                        contentDescription = null,
+                        tint = colors.latencyAmber,
+                        modifier = Modifier.size(22.dp),
+                    )
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
-                            text = "Root Access Unavailable",
-                            style = MaterialTheme.typography.titleMedium.copy(fontSize = 13.5.sp),
-                            color = colors.onSurface,
+                            text = "Root unavailable?",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = colors.latencyAmber,
                         )
                         Text(
-                            text = "Switch to Android VPN mode to run without root.",
+                            text = "Switch to Android VPN mode to run without su access.",
                             style = MaterialTheme.typography.bodySmall,
-                            color = colors.onSurfaceVariant,
+                            color = colors.onSurface.copy(alpha = 0.85f),
                         )
                     }
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(50))
-                            .background(colors.latencyAmber.copy(alpha = 0.16f))
-                            .border(0.8.dp, colors.latencyAmber.copy(alpha = 0.45f), RoundedCornerShape(50))
-                            .clickable {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                scope.launch {
-                                    when (val res = controller.switchRootMode(RootTransportMode.VpnService)) {
-                                        is SwitchRunModeResult.Success -> services.tipNotifier.show("Switched to VPN Mode")
-                                        is SwitchRunModeResult.StopFailed -> services.tipNotifier.show(res.error.message ?: "Failed to switch")
-                                        is SwitchRunModeResult.RootUnavailable -> services.tipNotifier.show("VPN mode ready")
-                                    }
+                    Surface(
+                        shape = CircleShape,
+                        color = colors.latencyAmber.copy(alpha = 0.16f),
+                        border = BorderStroke(1.dp, colors.latencyAmber.copy(alpha = 0.55f)),
+                        onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            scope.launch {
+                                when (val res = controller.switchRootMode(RootTransportMode.VpnService)) {
+                                    is SwitchRunModeResult.Success -> services.tipNotifier.show("Switched to VPN Mode")
+                                    is SwitchRunModeResult.StopFailed -> services.tipNotifier.show(res.error.message ?: "Failed to switch")
+                                    is SwitchRunModeResult.RootUnavailable -> services.tipNotifier.show("VPN mode ready")
                                 }
                             }
-                            .padding(horizontal = 12.dp, vertical = 7.dp),
+                        },
                     ) {
                         Text(
                             text = "Use VPN Mode",
-                            style = VlessMonoStyle.copy(fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold),
+                            style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.sp),
                             color = colors.latencyAmber,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
                         )
                     }
                 }
             }
         }
 
-        // Hero Card: Tailscale + Apple Control Center Style (NO Big Green Circle Button)
+        // Stitch Hero Connection Card (`#171A1D` tonal surface, 24dp radius, shield badge, 0 FPS IDLE pill)
+        val pingSuccess = heroPingResult as? ProxyServerLatencyTestResult.Success
+        val heroLatencyLabel = when {
+            isTestingLatency -> "..."
+            pingSuccess != null -> "${pingSuccess.elapsedMillis} ms"
+            heroPingResult is ProxyServerLatencyTestResult.Failed -> "Timeout"
+            else -> "-- ms"
+        }
+        val boundIface = keepAliveUi.status.boundIface.ifBlank {
+            if (isPhysicalWifiActive(context.getSystemService(ConnectivityManager::class.java))) "wlan0" else "rmnet_data0"
+        }
+        val exitShortLabel = selectedServer?.let { "${it.remarks.take(12)} · ${it.port}" } ?: "Select Node"
+
         Box(modifier = Modifier.fillMaxWidth()) {
-            LiquidGlassSurface(
-                shape = RoundedCornerShape(26.dp),
-                backdrop = backdrop,
-                blurRadius = 24.dp,
+            M3TonalCard(
+                shape = RoundedCornerShape(24.dp),
                 containerColor = colors.surfaceContainer,
-                glassAlpha = 0.78f,
                 borderColor = if (state.isRunning) {
-                    colors.connectedEmerald.copy(alpha = 0.28f)
+                    colors.connectedEmerald.copy(alpha = 0.35f)
                 } else {
-                    colors.glassBorder
+                    colors.outlineVariant.copy(alpha = 0.4f)
                 },
-                batterySaverEnabled = batterySaverEnabled,
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 18.dp, vertical = 18.dp),
-                    verticalArrangement = Arrangement.spacedBy(15.dp),
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
-                    // Top Row: Connection State + Rolling Session Timer + Tailscale/iOS Switch
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        Row(
-                            modifier = Modifier.weight(1f),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            val orbComp by rememberLottieComposition(
-                                LottieCompositionSpec.RawRes(R.raw.anim_vpn_orbit),
-                            )
-                            // Animate only during handshake so connected idle state renders at 0 FPS (lower GPU/heat).
-                            val orbPlaying = isConnecting && !batterySaverEnabled
-                            val orbProgress by animateLottieCompositionAsState(
-                                composition = orbComp,
-                                isPlaying = orbPlaying,
-                                iterations = LottieConstants.IterateForever,
-                                speed = 1.65f,
-                            )
-                            Box(
-                                modifier = Modifier.size(46.dp),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                if (orbComp != null) {
-                                    LottieAnimation(
-                                        composition = orbComp,
-                                        progress = { if (orbPlaying) orbProgress else if (state.isRunning) 0.5f else 0.28f },
-                                        modifier = Modifier.fillMaxSize(),
-                                    )
-                                } else {
-                                    val fallbackColor by animateColorAsState(
-                                        targetValue = when {
-                                            isConnecting -> colors.rootBlue
-                                            state.isRunning -> colors.connectedEmerald
-                                            else -> colors.outline
-                                        },
-                                        animationSpec = tween(220),
-                                        label = "hero-orb-fallback",
-                                    )
-                                    Box(
-                                        modifier = Modifier
-                                            .size(16.dp)
-                                            .clip(CircleShape)
-                                            .background(fallbackColor),
-                                    )
-                                }
-                            }
-
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(3.dp),
-                            ) {
-                                AnimatedContent(
-                                    targetState = when {
-                                        isConnecting -> "Connecting"
-                                        state.isRunning -> "Connected"
-                                        else -> "Standby"
-                                    },
-                                    transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(140)) },
-                                    label = "hero-title-state",
-                                ) { title ->
-                                    Text(
-                                        text = title,
-                                        style = MaterialTheme.typography.titleLarge.copy(fontSize = 21.sp),
-                                        color = colors.onSurface,
-                                    )
-                                }
-
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                Text(
-                                    text = if (state.isRunning) "Session" else "Ready ·",
-                                    style = VlessMonoStyle.copy(fontSize = 11.5.sp),
-                                    color = colors.onSurfaceVariant,
-                                )
-                                if (state.isRunning) {
-                                    SessionTimerText(
-                                        isRunning = true,
-                                        color = colors.onSurfaceVariant,
-                                    )
-                                } else {
-                                    Text(
-                                        text = state.transportMode.shortLabel(),
-                                        style = VlessMonoStyle.copy(fontSize = 11.5.sp),
-                                        color = colors.onSurfaceVariant,
-                                    )
-                                }
-                                if (state.lowBatteryModeEnabled) {
-                                    Text(
-                                        text = "· Low Battery",
-                                        style = VlessMonoStyle.copy(fontSize = 11.5.sp),
-                                        color = colors.onSurfaceVariant,
-                                    )
-                                }
-                            }
-                        }
-                        }
-
-                        AppleCapsuleSwitch(
-                            checked = state.isRunning,
-                            isConnecting = isConnecting,
-                            onToggle = toggleTunnel,
+                        // Crisp Shield Badge (rotates arc ONLY while connecting; 0 FPS idle when connected)
+                        val shieldTint by animateColorAsState(
+                            targetValue = when {
+                                isConnecting -> colors.secondary
+                                state.isRunning -> colors.connectedEmerald
+                                else -> colors.onSurfaceVariant
+                            },
+                            animationSpec = tween(220),
+                            label = "hero-shield-tint",
                         )
-                    }
+                        val arcRotation = if (isConnecting && !batterySaverEnabled) {
+                            val infinite = rememberInfiniteTransition(label = "shield-spin")
+                            val angle by infinite.animateFloat(
+                                initialValue = 0f,
+                                targetValue = 360f,
+                                animationSpec = infiniteRepeatable(tween(1100), RepeatMode.Restart),
+                                label = "shield-angle",
+                            )
+                            angle
+                        } else {
+                            0f
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(46.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (state.isRunning) colors.primaryContainer.copy(alpha = 0.35f) else colors.surfaceContainerHigh,
+                                ),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Canvas(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .rotate(arcRotation),
+                            ) {
+                                drawCircle(
+                                    color = shieldTint.copy(alpha = if (state.isRunning) 0.55f else 0.25f),
+                                    style = Stroke(width = 1.6.dp.toPx()),
+                                )
+                                if (isConnecting) {
+                                    drawArc(
+                                        color = shieldTint,
+                                        startAngle = 0f,
+                                        sweepAngle = 110f,
+                                        useCenter = false,
+                                        style = Stroke(width = 2.4.dp.toPx(), cap = StrokeCap.Round),
+                                    )
+                                }
+                            }
+                            Icon(
+                                painter = painterResource(
+                                    if (state.isRunning) R.drawable.ic_ms_verified_user else R.drawable.ic_ms_shield,
+                                ),
+                                contentDescription = null,
+                                tint = shieldTint,
+                                modifier = Modifier.size(22.dp),
+                            )
+                        }
 
-                    // Live Route Topology Strip (Pulse shoots across only while connecting)
-                    RouteTopologyStrip(
-                        engineLabel = state.transportMode.shortLabel(),
-                        exitNodeLabel = selectedServer?.remarks ?: "Select Node",
-                        isConnected = state.isRunning,
-                        isConnecting = isConnecting,
-                        batterySaverEnabled = batterySaverEnabled,
-                    )
-
-                    // Live Throughput Sparkline Waveform (physical WAN RX only; 0 FPS idle when disconnected or Battery Saver)
-                    ThroughputSparkline(
-                        isConnected = state.isRunning,
-                        batterySaverEnabled = batterySaverEnabled,
-                        hasActiveVpn = state.activeNormalVpn.hasActiveNormalVpn ||
-                            !state.isRootMode ||
-                            state.transportMode == RootTransportMode.Tun2Socks,
-                        isRootMode = state.isRootMode,
-                    )
-
-                    // 3-Column Hairline-Divided Telemetry Bar
-                    val pingSuccess = heroPingResult as? ProxyServerLatencyTestResult.Success
-                    val latencyText = when {
-                        isTestingLatency -> "..."
-                        pingSuccess != null -> "${pingSuccess.elapsedMillis} ms"
-                        heroPingResult is ProxyServerLatencyTestResult.Failed -> "Timeout"
-                        else -> "Ping"
-                    }
-                    val latencyColor = when {
-                        pingSuccess != null && pingSuccess.elapsedMillis < 100 -> colors.connectedEmerald
-                        pingSuccess != null -> colors.latencyAmber
-                        heroPingResult is ProxyServerLatencyTestResult.Failed -> colors.errorRed
-                        else -> colors.onSurfaceVariant
-                    }
-
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(0.8.dp)
-                            .background(colors.hairlineDivider),
-                    )
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
                         Column(
                             modifier = Modifier
                                 .weight(1f)
-                                .clip(RoundedCornerShape(10.dp))
+                                .clip(RoundedCornerShape(8.dp))
                                 .clickable(enabled = selectedServer != null && !isTestingLatency) {
                                     val serverId = selectedServer?.id ?: return@clickable
                                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -773,58 +614,91 @@ fun VlessHomeScreen(
                                             isTestingLatency = false
                                         }
                                     }
-                                }
-                                .padding(vertical = 2.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                                },
+                            verticalArrangement = Arrangement.spacedBy(3.dp),
                         ) {
-                            Text(
-                                text = "LATENCY",
-                                style = MaterialTheme.typography.labelMedium.copy(fontSize = 10.sp),
-                                color = colors.outline,
-                            )
-                            RollingTickerText(
-                                text = latencyText,
-                                style = VlessMonoStyle.copy(fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold),
-                                color = latencyColor,
-                            )
-                        }
-
-                        Box(
-                            modifier = Modifier
-                                .width(0.8.dp)
-                                .height(26.dp)
-                                .background(colors.hairlineDivider),
-                        )
-
-                        TelemetryColumn(
-                            label = "SECURITY",
-                            value = selectedServer?.security?.ifBlank { "NONE" }?.uppercase() ?: "VLESS",
-                            valueColor = colors.onSurface,
-                            modifier = Modifier.weight(1f),
-                        )
-
-                        Box(
-                            modifier = Modifier
-                                .width(0.8.dp)
-                                .height(26.dp)
-                                .background(colors.hairlineDivider),
-                        )
-
-                        val vpnStatusText = when {
-                            state.activeNormalVpn.hasActiveNormalVpn -> {
-                                "${state.activeNormalVpn.interfaceNames.firstOrNull() ?: "tun0"} Safe"
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                AnimatedContent(
+                                    targetState = when {
+                                        isConnecting -> "Connecting"
+                                        state.isRunning -> "Protected"
+                                        else -> "Standby"
+                                    },
+                                    transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(140)) },
+                                    label = "hero-title-state",
+                                ) { title ->
+                                    Text(
+                                        text = title,
+                                        style = MaterialTheme.typography.headlineSmall.copy(fontSize = 21.sp),
+                                        color = colors.onSurface,
+                                    )
+                                }
+                                if (state.isRunning && !isConnecting) {
+                                    M3StatusPill(
+                                        text = "0 FPS IDLE",
+                                        containerColor = colors.primaryContainer.copy(alpha = 0.72f),
+                                        contentColor = colors.onPrimaryContainer,
+                                        mono = true,
+                                    )
+                                }
                             }
-                            state.normalVpnCoexistenceEnabled -> "tun+ Ready"
-                            else -> "Disabled"
+
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            ) {
+                                if (state.isRunning) {
+                                    SessionTimerText(
+                                        isRunning = true,
+                                        color = colors.onSurfaceVariant,
+                                    )
+                                    Text(
+                                        text = "· $heroLatencyLabel · ${state.transportMode.shortLabel()}",
+                                        style = VlessMonoSmallStyle,
+                                        color = colors.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                } else {
+                                    Text(
+                                        text = "${state.transportMode.shortLabel()} · ${if (state.normalVpnCoexistenceEnabled) "tun+ ready" else "Direct"} · $heroLatencyLabel",
+                                        style = VlessMonoSmallStyle,
+                                        color = colors.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
                         }
-                        TelemetryColumn(
-                            label = "NORMAL VPN",
-                            value = vpnStatusText,
-                            valueColor = if (state.normalVpnCoexistenceEnabled) colors.rootBlue else colors.onSurfaceVariant,
-                            modifier = Modifier.weight(1f),
+
+                        AppleCapsuleSwitch(
+                            checked = state.isRunning,
+                            isConnecting = isConnecting,
+                            onToggle = toggleTunnel,
                         )
                     }
+
+                    // Stitch inner dashed route strip: `rmnet_data0  ----●----  SG-01 · 443`
+                    RouteTopologyStrip(
+                        engineLabel = boundIface,
+                        exitNodeLabel = exitShortLabel,
+                        isConnected = state.isRunning,
+                        isConnecting = isConnecting,
+                        batterySaverEnabled = batterySaverEnabled,
+                    )
+
+                    // Live Throughput Sparkline (physical WAN RX; 0 FPS idle when disconnected)
+                    ThroughputSparkline(
+                        isConnected = state.isRunning,
+                        batterySaverEnabled = batterySaverEnabled,
+                        hasActiveVpn = state.activeNormalVpn.hasActiveNormalVpn ||
+                            !state.isRootMode ||
+                            state.transportMode == RootTransportMode.Tun2Socks,
+                        isRootMode = state.isRootMode,
+                    )
 
                     state.lastError?.takeIf { it.isNotBlank() }?.let { err ->
                         Text(
@@ -838,12 +712,11 @@ fun VlessHomeScreen(
                 }
             }
 
-            // One-shot Apple Intelligence perimeter light sweep on toggle
             OneShotRimSweep(
                 triggerKey = rimSweepTrigger,
                 accentColor = colors.connectedEmerald,
-                secondaryColor = colors.rootBlue,
-                cornerRadius = 26.dp,
+                secondaryColor = colors.secondary,
+                cornerRadius = 24.dp,
                 batterySaverEnabled = batterySaverEnabled,
                 modifier = Modifier.matchParentSize(),
             )
@@ -994,62 +867,46 @@ fun VlessHomeScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Text(
-                        text = "ACTIVE ENDPOINT",
-                        style = MaterialTheme.typography.labelMedium.copy(fontSize = 10.sp),
-                        color = colors.outline,
+                    M3IconBadge(
+                        iconRes = R.drawable.ic_ms_dns,
+                        tint = colors.connectedEmerald,
+                        containerColor = colors.primaryContainer.copy(alpha = 0.55f),
+                        size = 40.dp,
+                        iconSize = 20.dp,
+                        cornerRadius = 12.dp,
                     )
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
                         Text(
-                            text = "Switch",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = colors.rootBlue,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .clickable { onNavigateToNodes() }
-                                .padding(horizontal = 4.dp, vertical = 2.dp),
+                            text = "ACTIVE ENDPOINT",
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, letterSpacing = 0.5.sp),
+                            color = colors.onSurfaceVariant,
                         )
-                        if (selectedServer != null) {
-                            Icon(
-                                painter = rememberSymbolPainter(MiuixIcons.Symbol.ArrowDown),
-                                contentDescription = "Toggle details",
-                                tint = colors.onSurfaceVariant,
-                                modifier = Modifier
-                                    .size(14.dp)
-                                    .rotate(chevronRotation),
-                            )
-                        }
-                    }
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
                             text = selectedServer?.remarks ?: "No VLESS node selected",
-                            style = MaterialTheme.typography.titleMedium,
+                            style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.sp),
                             color = colors.onSurface,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
+                        val epMeta = selectedServer?.let { srv ->
+                            val sniBit = srv.host.takeIf { it.isNotBlank() }?.let { " · $it" } ?: ""
+                            "VLESS · ${srv.transport.uppercase()} · ${srv.security.uppercase()}$sniBit"
+                        } ?: "Tap to choose or import a vless:// profile"
                         Text(
-                            text = selectedServer?.let { "${it.host}:${it.port}" }
-                                ?: "Tap Switch to paste or scan a vless:// profile",
-                            style = VlessMonoStyle.copy(fontSize = 12.sp),
+                            text = epMeta,
+                            style = VlessMonoSmallStyle.copy(fontSize = 11.sp),
                             color = colors.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -1058,328 +915,156 @@ fun VlessHomeScreen(
 
                     val pingSuccess = heroPingResult as? ProxyServerLatencyTestResult.Success
                     if (pingSuccess != null) {
-                        val badgeColor = if (pingSuccess.elapsedMillis < 100) {
-                            colors.connectedEmerald
+                        val pillBg = if (pingSuccess.elapsedMillis < 100) {
+                            colors.primaryContainer.copy(alpha = 0.72f)
+                        } else {
+                            colors.tertiaryContainer.copy(alpha = 0.72f)
+                        }
+                        val pillFg = if (pingSuccess.elapsedMillis < 100) {
+                            colors.onPrimaryContainer
                         } else {
                             colors.latencyAmber
                         }
-                        Box(
+                        M3StatusPill(
+                            text = "${pingSuccess.elapsedMillis} ms",
+                            containerColor = pillBg,
+                            contentColor = pillFg,
+                            mono = true,
+                        )
+                    } else {
+                        Icon(
+                            painter = painterResource(
+                                if (selectedServer == null) R.drawable.ic_ms_chevron_right else R.drawable.ic_ms_expand_more,
+                            ),
+                            contentDescription = "Details",
+                            tint = colors.onSurfaceVariant,
                             modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(badgeColor.copy(alpha = 0.14f))
-                                .padding(horizontal = 8.dp, vertical = 4.dp),
-                        ) {
-                            Text(
-                                text = "${pingSuccess.elapsedMillis} ms",
-                                style = VlessMonoStyle.copy(fontSize = 11.sp, fontWeight = FontWeight.SemiBold),
-                                color = badgeColor,
-                            )
-                        }
+                                .size(20.dp)
+                                .rotate(if (selectedServer == null) 0f else chevronRotation),
+                        )
                     }
                 }
 
                 AnimatedVisibility(visible = endpointExpanded && selectedServer != null) {
                     val srv = selectedServer ?: return@AnimatedVisibility
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 2.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        EndpointDetailTile(
-                            label = "FLOW CONTROL",
-                            value = srv.flow.ifBlank { "none" },
-                            modifier = Modifier.weight(1f),
-                        )
-                        EndpointDetailTile(
-                            label = "TRANSPORT",
-                            value = "VLESS · ${srv.transport.uppercase()} · ${srv.security.uppercase()}",
-                            modifier = Modifier.weight(1f),
-                        )
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            EndpointDetailTile(
+                                label = "FLOW CONTROL",
+                                value = srv.flow.ifBlank { "none" },
+                                modifier = Modifier.weight(1f),
+                            )
+                            EndpointDetailTile(
+                                label = "ADDRESS",
+                                value = "${srv.host}:${srv.port}",
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                        Surface(
+                            shape = CircleShape,
+                            color = colors.secondaryContainer,
+                            onClick = onNavigateToNodes,
+                            modifier = Modifier.align(Alignment.End),
+                        ) {
+                            Text(
+                                text = "Switch Node",
+                                style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.sp),
+                                color = colors.onSecondaryContainer,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                            )
+                        }
                     }
                 }
             }
         }
 
-        // Quick Kernel Engine Mode Selector
-        Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
-            Text(
-                text = "KERNEL ENGINE",
-                style = MaterialTheme.typography.labelMedium.copy(fontSize = 10.sp),
-                color = colors.outline,
-                modifier = Modifier.padding(horizontal = 4.dp),
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                EngineQuickTile(
-                    title = "TPROXY",
-                    subtitle = "Lowest battery",
-                    selected = state.transportMode == RootTransportMode.Tproxy,
-                    backdrop = backdrop,
-                    batterySaverEnabled = batterySaverEnabled,
-                    onClick = {
-                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        scope.launch {
-                            try {
-                                when (val res = controller.switchRootMode(RootTransportMode.Tproxy)) {
-                                    is SwitchRunModeResult.RootUnavailable -> services.tipNotifier.show("Root (su) unavailable")
-                                    is SwitchRunModeResult.StopFailed -> services.tipNotifier.show(res.error.message ?: "Stop failed")
-                                    is SwitchRunModeResult.Success -> Unit
-                                }
-                            } catch (e: kotlinx.coroutines.CancellationException) {
-                                throw e
-                            } catch (t: Throwable) {
-                                services.tipNotifier.show(t.message ?: "Mode switch failed")
-                            }
-                        }
-                    },
-                    modifier = Modifier.weight(1f),
-                )
-                EngineQuickTile(
-                    title = "BPF2SOCKS",
-                    subtitle = "eBPF hook",
-                    selected = state.transportMode == RootTransportMode.Bpf2Socks,
-                    backdrop = backdrop,
-                    batterySaverEnabled = batterySaverEnabled,
-                    onClick = {
-                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        scope.launch {
-                            try {
-                                when (val res = controller.switchRootMode(RootTransportMode.Bpf2Socks)) {
-                                    is SwitchRunModeResult.RootUnavailable -> services.tipNotifier.show("Root (su) unavailable")
-                                    is SwitchRunModeResult.StopFailed -> services.tipNotifier.show(res.error.message ?: "Stop failed")
-                                    is SwitchRunModeResult.Success -> Unit
-                                }
-                            } catch (e: kotlinx.coroutines.CancellationException) {
-                                throw e
-                            } catch (t: Throwable) {
-                                services.tipNotifier.show(t.message ?: "Mode switch failed")
-                            }
-                        }
-                    },
-                    modifier = Modifier.weight(1f),
-                )
-                EngineQuickTile(
-                    title = "TUN2SOCKS",
-                    subtitle = "Virtual tun",
-                    selected = state.transportMode == RootTransportMode.Tun2Socks,
-                    backdrop = backdrop,
-                    batterySaverEnabled = batterySaverEnabled,
-                    onClick = {
-                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        scope.launch {
-                            try {
-                                when (val res = controller.switchRootMode(RootTransportMode.Tun2Socks)) {
-                                    is SwitchRunModeResult.RootUnavailable -> services.tipNotifier.show("Root (su) unavailable")
-                                    is SwitchRunModeResult.StopFailed -> services.tipNotifier.show(res.error.message ?: "Stop failed")
-                                    is SwitchRunModeResult.Success -> Unit
-                                }
-                            } catch (e: kotlinx.coroutines.CancellationException) {
-                                throw e
-                            } catch (t: Throwable) {
-                                services.tipNotifier.show(t.message ?: "Mode switch failed")
-                            }
-                        }
-                    },
-                    modifier = Modifier.weight(1f),
-                )
-            }
-        }
-
-        // 2-Up Bento Status Tiles (Split Routing & Coexistence)
-        val splitSummary = when (state.appSplitMode) {
-            ProxyAppListModeWhitelist -> "Whitelist · ${state.selectedAppKeys.size} apps"
-            ProxyAppListModeBlacklist -> "Blacklist · ${state.selectedAppKeys.size} apps"
-            else -> "Global · All UIDs"
-        }
-        val coexistSummary = buildString {
-            append(if (state.normalVpnCoexistenceEnabled) "tun+ Auto" else "Disabled")
-            if (state.normalVpnBypassPackages.isNotEmpty()) {
-                append(" · ${state.normalVpnBypassPackages.size} bypassed")
-            }
-        }
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(11.dp),
-        ) {
-            LiquidGlassSurface(
-                shape = RoundedCornerShape(20.dp),
-                backdrop = backdrop,
-                blurRadius = 20.dp,
-                containerColor = colors.surfaceContainer,
-                glassAlpha = 0.88f,
-                batterySaverEnabled = batterySaverEnabled,
-                modifier = Modifier
-                    .weight(1f)
-                    .tactileClickable { onNavigateToApps() },
-            ) {
-                Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(9.dp),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(30.dp)
-                            .clip(RoundedCornerShape(9.dp))
-                            .background(colors.rootBlue.copy(alpha = 0.14f)),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            painter = rememberSymbolPainter(MiuixIcons.Symbol.GridView),
-                            contentDescription = null,
-                            tint = colors.rootBlue,
-                            modifier = Modifier.size(16.dp),
-                        )
-                    }
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(
-                            text = "Split Routing",
-                            style = MaterialTheme.typography.titleMedium.copy(fontSize = 14.sp),
-                            color = colors.onSurface,
-                        )
-                        Text(
-                            text = splitSummary,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = colors.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
-            }
-
-            LiquidGlassSurface(
-                shape = RoundedCornerShape(20.dp),
-                backdrop = backdrop,
-                blurRadius = 20.dp,
-                containerColor = colors.surfaceContainer,
-                glassAlpha = 0.88f,
-                batterySaverEnabled = batterySaverEnabled,
-                modifier = Modifier
-                    .weight(1f)
-                    .tactileClickable { onNavigateToSettings() },
-            ) {
-                Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(9.dp),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(30.dp)
-                            .clip(RoundedCornerShape(9.dp))
-                            .background(colors.connectedEmerald.copy(alpha = 0.14f)),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            painter = rememberSymbolPainter(MiuixIcons.Symbol.AuthenticityCheck),
-                            contentDescription = null,
-                            tint = colors.connectedEmerald,
-                            modifier = Modifier.size(16.dp),
-                        )
-                    }
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(
-                            text = "Coexistence",
-                            style = MaterialTheme.typography.titleMedium.copy(fontSize = 14.sp),
-                            color = colors.onSurface,
-                        )
-                        Text(
-                            text = coexistSummary,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = colors.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
-            }
-        }
-
-        // Standalone Mobile Connection Keep-Alive Strip (works even with VPN OFF)
+        // Stitch Mobile Keep-Alive Card with tinted vital_signs icon badge & sage "Pulse" button
         val kaConfig = keepAliveUi.config
         val kaStatus = keepAliveUi.status
-        val kaEngineTag = if (kaStatus.usingRustDaemon) {
-            if (kaStatus.boundIface.isNotBlank()) "RUST ${kaStatus.boundIface}" else "RUST"
-        } else {
-            ""
-        }
         val kaSubtitle = when {
-            !kaConfig.enabled -> "${kaConfig.mode.shortLabel} · ${kaConfig.pulseMode.shortLabel} / ${kaConfig.sanitizedIntervalSeconds}s · No VPN"
-            kaStatus.waitingForCellular -> listOfNotNull(kaEngineTag.ifBlank { null }, kaStatus.networkLabel, "Every ${kaConfig.sanitizedIntervalSeconds}s").joinToString(" · ")
+            !kaConfig.enabled -> "${kaConfig.mode.shortLabel} · ${kaConfig.pulseMode.shortLabel} / ${kaConfig.sanitizedIntervalSeconds}s"
+            kaStatus.waitingForCellular -> listOfNotNull(
+                if (kaStatus.usingRustDaemon) "RUST" else null,
+                kaStatus.networkLabel,
+            ).joinToString(" · ")
             kaStatus.activeHost.isNotBlank() && kaStatus.lastLatencyMs != null -> {
                 val speedSuffix = kaStatus.lastSpeedMbps?.let { " · ${formatKeepAliveSpeed(it)}" } ?: ""
-                val prefix = if (kaEngineTag.isNotBlank()) "$kaEngineTag · " else ""
-                "$prefix${kaStatus.activeHost} · ${kaStatus.lastLatencyMs} ms$speedSuffix"
+                listOfNotNull(
+                    kaConfig.mode.shortLabel,
+                    if (kaStatus.usingRustDaemon) "RUST" else null,
+                    kaStatus.boundIface.ifBlank { "${kaStatus.lastLatencyMs} ms$speedSuffix" },
+                ).joinToString(" · ")
             }
-            kaStatus.activeHost.isNotBlank() -> "${kaStatus.activeHost} · ${kaConfig.pulseMode.shortLabel} / ${kaConfig.sanitizedIntervalSeconds}s"
-            else -> "${kaConfig.mode.shortLabel} · ${kaConfig.pulseMode.shortLabel} · Starting..."
+            else -> listOfNotNull(
+                kaConfig.mode.shortLabel,
+                if (kaStatus.usingRustDaemon) "RUST" else null,
+                kaStatus.boundIface.ifBlank { "${kaConfig.sanitizedIntervalSeconds}s" },
+            ).joinToString(" · ")
         }
 
-        LiquidGlassSurface(
-            shape = RoundedCornerShape(20.dp),
-            backdrop = backdrop,
-            blurRadius = 20.dp,
+        M3TonalCard(
+            shape = RoundedCornerShape(18.dp),
             containerColor = colors.surfaceContainer,
-            glassAlpha = 0.88f,
-            borderColor = if (kaConfig.enabled) colors.rootBlue.copy(alpha = 0.34f) else colors.glassBorder,
-            batterySaverEnabled = batterySaverEnabled,
-            modifier = Modifier
-                .fillMaxWidth()
-                .tactileClickable { showKeepAliveSheet = true },
+            borderColor = colors.outlineVariant.copy(alpha = 0.4f),
+            onClick = { showKeepAliveSheet = true },
+            modifier = Modifier.fillMaxWidth(),
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(32.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(
-                            if (kaConfig.enabled) colors.rootBlue.copy(alpha = 0.16f) else colors.surfaceContainerHigh,
-                        ),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        painter = rememberSymbolPainter(MiuixIcons.Symbol.Activity),
-                        contentDescription = null,
-                        tint = when {
-                            kaConfig.enabled && !kaStatus.waitingForCellular -> colors.connectedEmerald
-                            kaConfig.enabled -> colors.rootBlue
-                            else -> colors.onSurfaceVariant
-                        },
-                        modifier = Modifier.size(16.dp),
-                    )
-                }
+                M3IconBadge(
+                    iconRes = R.drawable.ic_ms_vital_signs,
+                    tint = if (kaConfig.enabled) colors.connectedEmerald else colors.onSurfaceVariant,
+                    containerColor = if (kaConfig.enabled) colors.primaryContainer.copy(alpha = 0.55f) else colors.surfaceContainerHigh,
+                    size = 40.dp,
+                    iconSize = 20.dp,
+                    cornerRadius = 12.dp,
+                )
 
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
                     Text(
                         text = "Mobile Keep-Alive",
-                        style = MaterialTheme.typography.titleMedium.copy(fontSize = 14.sp),
+                        style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.sp),
                         color = colors.onSurface,
                     )
                     Text(
                         text = kaSubtitle,
-                        style = VlessMonoStyle.copy(fontSize = 11.sp),
+                        style = VlessMonoSmallStyle.copy(fontSize = 11.sp),
                         color = colors.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
 
-                VlessM3Switch(
-                    checked = kaConfig.enabled,
-                    onCheckedChange = { enabled ->
+                Button(
+                    onClick = {
                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        keepAliveController.setEnabled(enabled)
+                        keepAliveController.pingNow()
+                        scope.launch { services.tipNotifier.show("Keep-alive pulse sent") }
                     },
-                )
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = colors.connectedEmerald,
+                        contentColor = colors.onConnectedEmerald,
+                    ),
+                    contentPadding = PaddingValues(horizontal = 18.dp, vertical = 8.dp),
+                    modifier = Modifier.height(34.dp),
+                ) {
+                    Text(
+                        text = "Pulse",
+                        style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.5.sp),
+                    )
+                }
             }
         }
     }
@@ -1404,108 +1089,74 @@ private fun RouteTopologyStrip(
             initialValue = 0f,
             targetValue = 1f,
             animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 760, easing = FastOutSlowInEasing),
+                animation = tween(durationMillis = 820, easing = FastOutSlowInEasing),
                 repeatMode = RepeatMode.Restart,
             ),
             label = "handshake-pulse-x",
         )
         value
     } else {
-        -1f
+        0.5f
     }
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(14.dp))
             .background(colors.surfaceContainerLow)
-            .border(
-                width = 0.7.dp,
-                color = colors.hairlineDivider,
-                shape = RoundedCornerShape(16.dp),
-            )
-            .padding(horizontal = 12.dp, vertical = 10.dp),
+            .border(0.8.dp, colors.outlineVariant.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
+            .padding(horizontal = 14.dp, vertical = 11.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
-            Text(
-                text = "DEVICE",
-                style = MaterialTheme.typography.labelMedium.copy(fontSize = 9.5.sp),
-                color = colors.outline,
-            )
-            Text(
-                text = "Root UIDs",
-                style = VlessMonoStyle.copy(fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold),
-                color = colors.onSurface,
-            )
-        }
+        Text(
+            text = engineLabel,
+            style = VlessMonoSmallStyle.copy(fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold),
+            color = colors.onSurface,
+            maxLines = 1,
+        )
 
-        Box(
+        Canvas(
             modifier = Modifier
                 .weight(1f)
-                .height(22.dp),
-            contentAlignment = Alignment.Center,
+                .height(14.dp),
         ) {
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val y = size.height * 0.5f
-                val lineColor = when {
-                    isConnected -> colors.connectedEmerald.copy(alpha = 0.80f)
-                    isConnecting -> colors.onSurface.copy(alpha = 0.65f)
-                    else -> colors.outlineVariant
-                }
-                drawLine(
-                    color = lineColor,
-                    start = Offset(0f, y),
-                    end = Offset(size.width, y),
-                    strokeWidth = 1.4.dp.toPx(),
-                )
-                if (pulseProgress in 0f..1f) {
-                    val px = size.width * pulseProgress
-                    drawCircle(
-                        color = if (isConnected) colors.connectedEmerald else colors.onSurface,
-                        radius = 3.5.dp.toPx(),
-                        center = Offset(px, y),
-                    )
-                }
-            }
-            val pillTint = when {
+            val y = size.height * 0.5f
+            val dashEffect = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 4.dp.toPx()), 0f)
+            drawLine(
+                color = if (isConnected) colors.connectedEmerald.copy(alpha = 0.55f) else colors.outlineVariant,
+                start = Offset(0f, y),
+                end = Offset(size.width, y),
+                strokeWidth = 1.4.dp.toPx(),
+                pathEffect = dashEffect,
+            )
+            val dotX = size.width * pulseProgress
+            val dotColor = when {
                 isConnected -> colors.connectedEmerald
-                isConnecting -> colors.onSurface
-                else -> colors.onSurfaceVariant
+                isConnecting -> colors.secondary
+                else -> colors.outline
             }
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(50))
-                    .background(colors.surfaceContainer)
-                    .border(0.7.dp, pillTint.copy(alpha = 0.38f), RoundedCornerShape(50))
-                    .padding(horizontal = 8.dp, vertical = 2.dp),
-            ) {
-                Text(
-                    text = engineLabel,
-                    style = VlessMonoStyle.copy(fontSize = 9.5.sp, fontWeight = FontWeight.SemiBold),
-                    color = pillTint,
+            if (isConnected) {
+                drawCircle(
+                    color = dotColor.copy(alpha = 0.25f),
+                    radius = 6.dp.toPx(),
+                    center = Offset(dotX, y),
                 )
             }
+            drawCircle(
+                color = dotColor,
+                radius = 3.2.dp.toPx(),
+                center = Offset(dotX, y),
+            )
         }
 
-        Column(
-            horizontalAlignment = Alignment.End,
-            verticalArrangement = Arrangement.spacedBy(1.dp),
-        ) {
-            Text(
-                text = "EXIT NODE",
-                style = MaterialTheme.typography.labelMedium.copy(fontSize = 9.5.sp),
-                color = colors.outline,
-            )
-            Text(
-                text = exitNodeLabel,
-                style = VlessMonoStyle.copy(fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold),
-                color = colors.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
+        Text(
+            text = exitNodeLabel,
+            style = VlessMonoSmallStyle.copy(fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold),
+            color = colors.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
@@ -1968,10 +1619,10 @@ private fun VpnExitIpCard(
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Icon(
-                                    painter = rememberSymbolPainter(MiuixIcons.Symbol.Copy),
+                                    painter = painterResource(R.drawable.ic_ms_content_copy),
                                     contentDescription = "Copy exit IP",
                                     tint = colors.onSurface,
-                                    modifier = Modifier.size(13.dp),
+                                    modifier = Modifier.size(14.dp),
                                 )
                             }
                         }
@@ -1984,10 +1635,10 @@ private fun VpnExitIpCard(
                             contentAlignment = Alignment.Center,
                         ) {
                             Icon(
-                                painter = rememberSymbolPainter(MiuixIcons.Symbol.Refresh),
+                                painter = painterResource(R.drawable.ic_ms_refresh),
                                 contentDescription = "Refresh exit IP",
                                 tint = if (isLoading) colors.latencyAmber else colors.onSurface,
-                                modifier = Modifier.size(14.dp),
+                                modifier = Modifier.size(15.dp),
                             )
                         }
                     }
@@ -1995,7 +1646,7 @@ private fun VpnExitIpCard(
             }
 
             Column(
-                verticalArrangement = Arrangement.spacedBy(2.dp),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
                 modifier = if (isConnected && info != null) {
                     Modifier.clickable { onCopyIp(info.ip) }
                 } else {
@@ -2005,20 +1656,31 @@ private fun VpnExitIpCard(
                 Text(
                     text = ipDisplay,
                     style = VlessMonoStyle.copy(
-                        fontSize = if (isConnected && info != null) 18.sp else 14.sp,
+                        fontSize = if (isConnected && info != null) 19.sp else 14.sp,
                         fontWeight = FontWeight.SemiBold,
                     ),
                     color = if (isConnected && info != null) colors.onSurface else colors.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Text(
-                    text = metaLine,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (!error.isNullOrBlank() && info == null && isConnected) colors.errorRed else colors.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_ms_public),
+                        contentDescription = null,
+                        tint = if (!error.isNullOrBlank() && info == null && isConnected) colors.errorRed else colors.onSurfaceVariant,
+                        modifier = Modifier.size(13.dp),
+                    )
+                    Text(
+                        text = metaLine,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (!error.isNullOrBlank() && info == null && isConnected) colors.errorRed else colors.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
         }
     }
@@ -2135,10 +1797,10 @@ private fun MonthlyDataUsageCard(
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
-                            painter = rememberSymbolPainter(MiuixIcons.Symbol.Refresh),
+                            painter = painterResource(R.drawable.ic_ms_refresh),
                             contentDescription = "Refresh monthly usage",
                             tint = colors.onSurface,
-                            modifier = Modifier.size(13.dp),
+                            modifier = Modifier.size(14.dp),
                         )
                     }
                 }
@@ -2375,10 +2037,10 @@ private fun NonRootProxyShareCard(
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
-                        painter = rememberSymbolPainter(MiuixIcons.Symbol.Copy),
+                        painter = painterResource(R.drawable.ic_ms_content_copy),
                         contentDescription = "Copy proxy address",
                         tint = colors.onSurface,
-                        modifier = Modifier.size(13.dp),
+                        modifier = Modifier.size(14.dp),
                     )
                 }
             }

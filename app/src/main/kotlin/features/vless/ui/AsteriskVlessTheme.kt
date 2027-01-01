@@ -10,11 +10,13 @@ import android.content.IntentFilter
 import android.graphics.RuntimeShader
 import android.os.Build
 import android.os.PowerManager
+import androidx.annotation.DrawableRes
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -30,8 +32,10 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -41,10 +45,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Shapes
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -59,9 +66,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -72,19 +77,19 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.ExperimentalTextApi
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.R
 import kotlinx.coroutines.delay
 import top.yukonga.miuix.kmp.blur.Backdrop
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.symbol.Ok
-import top.yukonga.miuix.kmp.icon.symbol.Power
-import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
-import ui.isInDarkTheme
 
 @Immutable
 data class AsteriskVlessColors(
@@ -114,9 +119,12 @@ data class AsteriskVlessColors(
     val secondary: Color = rootBlue,
     val secondaryContainer: Color = surfaceContainerHigh,
     val onSecondaryContainer: Color = onSurface,
+    val tertiaryContainer: Color = latencyAmber.copy(alpha = 0.2f),
+    val onTertiaryContainer: Color = latencyAmber,
     val errorContainer: Color = errorRed.copy(alpha = 0.2f),
     val onErrorContainer: Color = errorRed,
     val surfaceContainerHighest: Color = surfaceContainerHigh,
+    val surfaceBright: Color = surfaceContainerHigh,
 )
 
 private val FlagshipDarkColors = AsteriskVlessColors(
@@ -135,19 +143,22 @@ private val FlagshipDarkColors = AsteriskVlessColors(
     surfaceContainer = Color(0xFF171A1D),
     surfaceContainerHigh = Color(0xFF1C2023),
     surfaceContainerHighest = Color(0xFF22262A),
+    surfaceBright = Color(0xFF282D31),
     onSurface = Color(0xFFE2E6EB),
     onSurfaceVariant = Color(0xFFA8ABB0),
     outline = Color(0xFF72767B),
     outlineVariant = Color(0xFF44484D),
-    glassBorder = Color(0x8044484D),
-    specularEdge = Color(0x14FFFFFF),
-    hairlineDivider = Color(0x5544484D),
+    glassBorder = Color(0x6644484D),
+    specularEdge = Color(0x00FFFFFF),
+    hairlineDivider = Color(0x5244484D),
     primaryContainer = Color(0xFF395A3D),
     onPrimaryContainer = Color(0xFFC7EDC7),
     secondary = Color(0xFFB9C8DE),
     secondaryContainer = Color(0xFF2E3C4E),
     onSecondaryContainer = Color(0xFFB1C0D6),
-    errorContainer = Color(0xFF491216),
+    tertiaryContainer = Color(0xFF4A2C00),
+    onTertiaryContainer = Color(0xFFFFD699),
+    errorContainer = Color(0xFF5A161A),
     onErrorContainer = Color(0xFFFFB3AD),
 )
 
@@ -167,18 +178,21 @@ private val FlagshipLightColors = AsteriskVlessColors(
     surfaceContainer = Color(0xFFECEEF2),
     surfaceContainerHigh = Color(0xFFE6E8ED),
     surfaceContainerHighest = Color(0xFFDFE3E8),
+    surfaceBright = Color(0xFFF9F9FC),
     onSurface = Color(0xFF2F3337),
     onSurfaceVariant = Color(0xFF5B5F64),
     outline = Color(0xFF777B80),
     outlineVariant = Color(0xFFAFB2B7),
-    glassBorder = Color(0x40AFB2B7),
+    glassBorder = Color(0x66AFB2B7),
     specularEdge = Color(0x00FFFFFF),
-    hairlineDivider = Color(0x33AFB2B7),
+    hairlineDivider = Color(0x40AFB2B7),
     primaryContainer = Color(0xFFBDEFBF),
     onPrimaryContainer = Color(0xFF2F5B37),
     secondary = Color(0xFF526073),
     secondaryContainer = Color(0xFFD4E4FA),
     onSecondaryContainer = Color(0xFF445365),
+    tertiaryContainer = Color(0xFFF8A010),
+    onTertiaryContainer = Color(0xFF4A2C00),
     errorContainer = Color(0xFFFFDAD6),
     onErrorContainer = Color(0xFF570007),
 )
@@ -194,6 +208,8 @@ private val FlagshipDarkMaterialScheme = darkColorScheme(
     onSecondaryContainer = FlagshipDarkColors.onSecondaryContainer,
     tertiary = FlagshipDarkColors.latencyAmber,
     onTertiary = FlagshipDarkColors.onLatencyAmber,
+    tertiaryContainer = FlagshipDarkColors.tertiaryContainer,
+    onTertiaryContainer = FlagshipDarkColors.onTertiaryContainer,
     error = FlagshipDarkColors.errorRed,
     onError = FlagshipDarkColors.onErrorRed,
     errorContainer = FlagshipDarkColors.errorContainer,
@@ -224,6 +240,8 @@ private val FlagshipLightMaterialScheme = lightColorScheme(
     onSecondaryContainer = FlagshipLightColors.onSecondaryContainer,
     tertiary = FlagshipLightColors.latencyAmber,
     onTertiary = FlagshipLightColors.onLatencyAmber,
+    tertiaryContainer = FlagshipLightColors.tertiaryContainer,
+    onTertiaryContainer = FlagshipLightColors.onTertiaryContainer,
     error = FlagshipLightColors.errorRed,
     onError = FlagshipLightColors.onErrorRed,
     errorContainer = FlagshipLightColors.errorContainer,
@@ -243,54 +261,162 @@ private val FlagshipLightMaterialScheme = lightColorScheme(
     outlineVariant = FlagshipLightColors.outlineVariant,
 )
 
+@OptIn(ExperimentalTextApi::class)
+val WixMadeforDisplayFamily: FontFamily = FontFamily(
+    Font(
+        resId = R.font.wix_madefor_display,
+        weight = FontWeight.SemiBold,
+        variationSettings = FontVariation.Settings(FontVariation.weight(600)),
+    ),
+    Font(
+        resId = R.font.wix_madefor_display,
+        weight = FontWeight.Bold,
+        variationSettings = FontVariation.Settings(FontVariation.weight(700)),
+    ),
+)
+
+@OptIn(ExperimentalTextApi::class)
+val InstrumentSansFamily: FontFamily = FontFamily(
+    Font(
+        resId = R.font.instrument_sans,
+        weight = FontWeight.Normal,
+        variationSettings = FontVariation.Settings(FontVariation.weight(400)),
+    ),
+    Font(
+        resId = R.font.instrument_sans,
+        weight = FontWeight.Medium,
+        variationSettings = FontVariation.Settings(FontVariation.weight(500)),
+    ),
+    Font(
+        resId = R.font.instrument_sans,
+        weight = FontWeight.SemiBold,
+        variationSettings = FontVariation.Settings(FontVariation.weight(600)),
+    ),
+    Font(
+        resId = R.font.instrument_sans,
+        weight = FontWeight.Bold,
+        variationSettings = FontVariation.Settings(FontVariation.weight(700)),
+    ),
+)
+
+@OptIn(ExperimentalTextApi::class)
+val SourceCodeProFamily: FontFamily = FontFamily(
+    Font(
+        resId = R.font.source_code_pro,
+        weight = FontWeight.Medium,
+        variationSettings = FontVariation.Settings(FontVariation.weight(500)),
+    ),
+    Font(
+        resId = R.font.source_code_pro,
+        weight = FontWeight.SemiBold,
+        variationSettings = FontVariation.Settings(FontVariation.weight(600)),
+    ),
+)
+
 private val AsteriskVlessTypography = Typography(
     displaySmall = TextStyle(
-        fontFamily = FontFamily.SansSerif,
+        fontFamily = WixMadeforDisplayFamily,
         fontWeight = FontWeight.Bold,
         fontSize = 28.sp,
         lineHeight = 34.sp,
-        letterSpacing = (-0.75).sp,
+        letterSpacing = (-0.4).sp,
+    ),
+    headlineMedium = TextStyle(
+        fontFamily = WixMadeforDisplayFamily,
+        fontWeight = FontWeight.Bold,
+        fontSize = 24.sp,
+        lineHeight = 30.sp,
+        letterSpacing = (-0.3).sp,
+    ),
+    headlineSmall = TextStyle(
+        fontFamily = WixMadeforDisplayFamily,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 20.sp,
+        lineHeight = 26.sp,
+        letterSpacing = (-0.2).sp,
     ),
     titleLarge = TextStyle(
-        fontFamily = FontFamily.SansSerif,
+        fontFamily = WixMadeforDisplayFamily,
         fontWeight = FontWeight.Bold,
         fontSize = 26.sp,
         lineHeight = 32.sp,
-        letterSpacing = (-0.6).sp,
+        letterSpacing = (-0.4).sp,
     ),
     titleMedium = TextStyle(
-        fontFamily = FontFamily.SansSerif,
+        fontFamily = InstrumentSansFamily,
         fontWeight = FontWeight.SemiBold,
-        fontSize = 15.sp,
+        fontSize = 16.sp,
+        lineHeight = 22.sp,
+    ),
+    titleSmall = TextStyle(
+        fontFamily = InstrumentSansFamily,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 14.sp,
         lineHeight = 20.sp,
-        letterSpacing = (-0.15).sp,
     ),
     bodyMedium = TextStyle(
-        fontFamily = FontFamily.SansSerif,
+        fontFamily = InstrumentSansFamily,
         fontWeight = FontWeight.Normal,
         fontSize = 14.sp,
-        lineHeight = 19.sp,
+        lineHeight = 20.sp,
     ),
     bodySmall = TextStyle(
-        fontFamily = FontFamily.SansSerif,
+        fontFamily = InstrumentSansFamily,
         fontWeight = FontWeight.Normal,
         fontSize = 12.sp,
         lineHeight = 16.sp,
     ),
+    labelLarge = TextStyle(
+        fontFamily = InstrumentSansFamily,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 13.sp,
+        lineHeight = 18.sp,
+    ),
     labelMedium = TextStyle(
-        fontFamily = FontFamily.SansSerif,
+        fontFamily = InstrumentSansFamily,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 11.5.sp,
+        lineHeight = 14.sp,
+        letterSpacing = 0.45.sp,
+    ),
+    labelSmall = TextStyle(
+        fontFamily = InstrumentSansFamily,
         fontWeight = FontWeight.SemiBold,
         fontSize = 11.sp,
         lineHeight = 14.sp,
-        letterSpacing = 0.25.sp,
+        letterSpacing = 0.4.sp,
     ),
+)
+
+private val AsteriskVlessShapes = Shapes(
+    small = RoundedCornerShape(8.dp),
+    medium = RoundedCornerShape(12.dp),
+    large = RoundedCornerShape(16.dp),
+    extraLarge = RoundedCornerShape(24.dp),
+)
+
+val VlessMonoStyle = TextStyle(
+    fontFamily = SourceCodeProFamily,
+    fontWeight = FontWeight.SemiBold,
+    fontFeatureSettings = "tnum",
+)
+
+val VlessMonoSmallStyle = TextStyle(
+    fontFamily = SourceCodeProFamily,
+    fontWeight = FontWeight.Medium,
+    fontSize = 11.5.sp,
+    lineHeight = 16.sp,
+    fontFeatureSettings = "tnum",
 )
 
 val LocalVlessColors = staticCompositionLocalOf { FlagshipDarkColors }
 
+/**
+ * Stitch 8608726843549178542 Material 3 Expressive Dark theme (default polarity is always dark).
+ */
 @Composable
 fun AsteriskVlessTheme(
-    darkTheme: Boolean = isInDarkTheme(),
+    darkTheme: Boolean = true,
     content: @Composable () -> Unit,
 ) {
     val palette = if (darkTheme) FlagshipDarkColors else FlagshipLightColors
@@ -299,15 +425,11 @@ fun AsteriskVlessTheme(
         MaterialTheme(
             colorScheme = colorScheme,
             typography = AsteriskVlessTypography,
+            shapes = AsteriskVlessShapes,
             content = content,
         )
     }
 }
-
-val VlessMonoStyle = TextStyle(
-    fontFamily = FontFamily.Monospace,
-    fontFeatureSettings = "tnum",
-)
 
 @Composable
 fun rememberBatterySaverEnabled(): Boolean {
@@ -345,75 +467,173 @@ fun rememberBatterySaverEnabled(): Boolean {
 }
 
 /**
- * Lightweight 120Hz glass-styled surface for scrollable body cards:
- * uses a single translucent gradient + top-edge specular sheen without per-card RenderEffect
- * offscreen blur passes (live RenderEffect blur is reserved exclusively for the floating dock).
+ * Solid Material 3 tonal surface container replacing legacy translucent glass boxes.
+ * Kept named [LiquidGlassSurface] for call-site compatibility across secondary dialogs.
  */
 @Composable
 fun LiquidGlassSurface(
     modifier: Modifier = Modifier,
-    shape: Shape = RoundedCornerShape(22.dp),
+    shape: Shape = RoundedCornerShape(16.dp),
     @Suppress("UNUSED_PARAMETER") backdrop: Backdrop? = null,
-    @Suppress("UNUSED_PARAMETER") blurRadius: Dp = 20.dp,
+    @Suppress("UNUSED_PARAMETER") blurRadius: Dp = 0.dp,
     containerColor: Color = LocalVlessColors.current.surfaceContainer,
-    glassAlpha: Float = 0.88f,
-    borderColor: Color = LocalVlessColors.current.glassBorder,
-    borderWidth: Dp = 0.8.dp,
-    showSpecularEdge: Boolean = false,
+    @Suppress("UNUSED_PARAMETER") glassAlpha: Float = 1f,
+    borderColor: Color = LocalVlessColors.current.outlineVariant.copy(alpha = 0.42f),
+    borderWidth: Dp = 1.dp,
+    @Suppress("UNUSED_PARAMETER") showSpecularEdge: Boolean = false,
     @Suppress("UNUSED_PARAMETER") batterySaverEnabled: Boolean = false,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val colors = LocalVlessColors.current
-    val resolvedAlpha = if (colors.isDark) glassAlpha.coerceAtLeast(0.84f) else 0.98f
-    val baseFill = colors.surfaceContainer.copy(alpha = resolvedAlpha)
-    val effectiveFill = if (containerColor.alpha < 0.99f) {
-        containerColor.compositeOver(baseFill)
+    val resolvedFill = if (containerColor.alpha < 0.99f) {
+        containerColor.compositeOver(colors.surfaceContainer)
     } else {
-        containerColor.copy(alpha = resolvedAlpha)
+        containerColor
     }
-    val specularModifier = if (showSpecularEdge) {
-        Modifier.drawBehind {
-            val topY = 0.8.dp.toPx()
-            val edgeBrush = Brush.horizontalGradient(
-                0f to Color.Transparent,
-                0.15f to colors.specularEdge,
-                0.5f to colors.specularEdge,
-                0.85f to colors.specularEdge,
-                1f to Color.Transparent,
-            )
-            drawLine(
-                brush = edgeBrush,
-                start = Offset(x = size.width * 0.08f, y = topY),
-                end = Offset(x = size.width * 0.92f, y = topY),
-                strokeWidth = 0.9.dp.toPx(),
-            )
-        }
-    } else {
-        Modifier
+    Surface(
+        modifier = modifier,
+        shape = shape,
+        color = resolvedFill,
+        border = if (borderWidth > 0.dp && borderColor.alpha > 0f) {
+            BorderStroke(borderWidth, borderColor)
+        } else {
+            null
+        },
+    ) {
+        Box(content = content)
     }
-
-    Box(
-        modifier = modifier
-            .clip(shape)
-            .background(effectiveFill, shape)
-            .border(BorderStroke(borderWidth, borderColor), shape)
-            .then(specularModifier),
-        content = content,
-    )
 }
 
 /**
- * Zero-overhead tactile press scale driven by Compose InteractionSource (never intercepts scroll or delays clicks).
+ * Canonical Stitch Material 3 tonal card container.
+ */
+@Composable
+fun M3TonalCard(
+    modifier: Modifier = Modifier,
+    shape: Shape = RoundedCornerShape(16.dp),
+    containerColor: Color = LocalVlessColors.current.surfaceContainer,
+    borderColor: Color = LocalVlessColors.current.outlineVariant.copy(alpha = 0.4f),
+    borderWidth: Dp = 1.dp,
+    onClick: (() -> Unit)? = null,
+    content: @Composable BoxScope.() -> Unit,
+) {
+    val resolvedBorder = if (borderWidth > 0.dp && borderColor.alpha > 0f) {
+        BorderStroke(borderWidth, borderColor)
+    } else {
+        null
+    }
+    if (onClick != null) {
+        Surface(
+            modifier = modifier,
+            shape = shape,
+            color = containerColor,
+            border = resolvedBorder,
+            onClick = onClick,
+        ) {
+            Box(content = content)
+        }
+    } else {
+        Surface(
+            modifier = modifier,
+            shape = shape,
+            color = containerColor,
+            border = resolvedBorder,
+        ) {
+            Box(content = content)
+        }
+    }
+}
+
+/**
+ * Tinted Material 3 rounded-square icon badge matching Stitch Settings / Routing / Connect rows.
+ */
+@Composable
+fun M3IconBadge(
+    @DrawableRes iconRes: Int,
+    tint: Color,
+    containerColor: Color = tint.copy(alpha = 0.16f),
+    size: Dp = 36.dp,
+    iconSize: Dp = 19.dp,
+    cornerRadius: Dp = 10.dp,
+    contentDescription: String? = null,
+) {
+    Box(
+        modifier = Modifier
+            .size(size)
+            .clip(RoundedCornerShape(cornerRadius))
+            .background(containerColor),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            painter = painterResource(iconRes),
+            contentDescription = contentDescription,
+            tint = tint,
+            modifier = Modifier.size(iconSize),
+        )
+    }
+}
+
+/**
+ * Compact Material 3 tonal status badge pill (e.g. `ROOT OK`, `0 FPS IDLE`, `TUNNEL`, `68 ms`).
+ */
+@Composable
+fun M3StatusPill(
+    text: String,
+    containerColor: Color,
+    contentColor: Color,
+    modifier: Modifier = Modifier,
+    dotColor: Color? = null,
+    borderColor: Color = Color.Transparent,
+    mono: Boolean = false,
+) {
+    Row(
+        modifier = modifier
+            .clip(CircleShape)
+            .background(containerColor)
+            .then(
+                if (borderColor.alpha > 0f) {
+                    Modifier.border(BorderStroke(0.8.dp, borderColor), CircleShape)
+                } else {
+                    Modifier
+                },
+            )
+            .padding(horizontal = 9.dp, vertical = 3.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        if (dotColor != null) {
+            Box(
+                modifier = Modifier
+                    .size(6.dp)
+                    .clip(CircleShape)
+                    .background(dotColor),
+            )
+        }
+        Text(
+            text = text,
+            style = if (mono) {
+                VlessMonoSmallStyle.copy(fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+            } else {
+                MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp, letterSpacing = 0.45.sp)
+            },
+            color = contentColor,
+            maxLines = 1,
+        )
+    }
+}
+
+/**
+ * Tactile press scale combined with real Material 3 ripple feedback.
  */
 fun Modifier.tactilePressScale(
     interactionSource: MutableInteractionSource,
     enabled: Boolean = true,
-    pressedScale: Float = 0.972f,
+    pressedScale: Float = 0.975f,
 ): Modifier = composed {
     val pressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
         targetValue = if (pressed && enabled) pressedScale else 1f,
-        animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMedium),
+        animationSpec = spring(dampingRatio = 0.75f, stiffness = Spring.StiffnessMedium),
         label = "tactile-press-scale",
     )
     graphicsLayer {
@@ -423,13 +643,14 @@ fun Modifier.tactilePressScale(
 }
 
 /**
- * Clickable helper combining zero-conflict tactile press physics with click handling.
+ * Clickable helper combining subtle Material 3 press scale with genuine Material ripple indication.
  */
 fun Modifier.tactileClickable(
     enabled: Boolean = true,
-    pressedScale: Float = 0.972f,
+    pressedScale: Float = 0.978f,
     onClick: () -> Unit,
 ): Modifier = composed {
+    val colors = LocalVlessColors.current
     val interactionSource = remember { MutableInteractionSource() }
     this
         .tactilePressScale(
@@ -440,7 +661,7 @@ fun Modifier.tactileClickable(
         .clickable(
             enabled = enabled,
             interactionSource = interactionSource,
-            indication = null,
+            indication = ripple(color = colors.connectedEmerald.copy(alpha = 0.28f)),
             onClick = onClick,
         )
 }
@@ -480,8 +701,7 @@ fun RollingTickerText(
 }
 
 /**
- * Apple Intelligence-inspired one-shot perimeter light sweep triggered only on state activation.
- * Settles to zero draw cost when idle.
+ * One-shot perimeter sweep triggered only on state activation. Settles to 0 FPS idle.
  */
 @Composable
 fun OneShotRimSweep(
@@ -499,7 +719,7 @@ fun OneShotRimSweep(
         progress.snapTo(0f)
         progress.animateTo(
             targetValue = 1f,
-            animationSpec = tween(durationMillis = 720, easing = FastOutSlowInEasing),
+            animationSpec = tween(durationMillis = 680, easing = FastOutSlowInEasing),
         )
     }
 
@@ -532,7 +752,7 @@ fun OneShotRimSweep(
                         float fade = sin(uProgress * 3.14159265);
                         float t = clamp(dist * 3.0, 0.0, 1.0);
                         float4 col = mix(uAccent, uSecondary, t);
-                        float alpha = clamp(edge * arc * fade * 0.92, 0.0, 1.0);
+                        float alpha = clamp(edge * arc * fade * 0.85, 0.0, 1.0);
                         return half4(half3(col.rgb * alpha), half(alpha));
                     }
                     """.trimIndent(),
@@ -554,12 +774,12 @@ fun OneShotRimSweep(
         }
     } else {
         Canvas(modifier = modifier) {
-            val alpha = kotlin.math.sin(p * kotlin.math.PI).toFloat() * 0.7f
+            val alpha = kotlin.math.sin(p * kotlin.math.PI).toFloat() * 0.65f
             val r = cornerRadius.toPx()
             drawRoundRect(
                 brush = Brush.sweepGradient(
                     0f to accentColor.copy(alpha = alpha),
-                    0.35f to secondaryColor.copy(alpha = alpha * 0.6f),
+                    0.35f to secondaryColor.copy(alpha = alpha * 0.55f),
                     0.7f to Color.Transparent,
                     1f to accentColor.copy(alpha = alpha),
                 ),
@@ -571,7 +791,7 @@ fun OneShotRimSweep(
 }
 
 /**
- * Tailscale + Apple iOS 26 oversized capsule hardware switch using GPU translationX (0 relayouts).
+ * Exact Stitch Material 3 Expressive primary toggle switch (`52dp × 32dp`, checkmark inside thumb).
  */
 @Composable
 fun AppleCapsuleSwitch(
@@ -586,23 +806,38 @@ fun AppleCapsuleSwitch(
     val trackColor by animateColorAsState(
         targetValue = when {
             checked -> colors.connectedEmerald
-            isConnecting -> colors.onSurface
-            else -> colors.surfaceContainerHigh
+            isConnecting -> colors.primaryContainer
+            else -> colors.surfaceContainerHighest
         },
         animationSpec = tween(200),
-        label = "capsule-switch-track",
+        label = "hero-m3-switch-track",
+    )
+    val borderColor by animateColorAsState(
+        targetValue = when {
+            checked || isConnecting -> colors.connectedEmerald
+            else -> colors.outline
+        },
+        animationSpec = tween(200),
+        label = "hero-m3-switch-border",
     )
     val thumbProgress by animateFloatAsState(
         targetValue = if (checked || isConnecting) 1f else 0f,
-        animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMedium),
-        label = "capsule-switch-progress",
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMedium),
+        label = "hero-m3-switch-progress",
     )
-    val travelPx = with(density) { 30.dp.toPx() }
+    val thumbSize by animateDpAsState(
+        targetValue = if (checked || isConnecting) 24.dp else 16.dp,
+        animationSpec = spring(dampingRatio = 0.74f, stiffness = Spring.StiffnessMedium),
+        label = "hero-m3-switch-thumb-size",
+    )
+    val startOffsetPx = with(density) { 6.dp.toPx() }
+    val endOffsetPx = with(density) { 22.dp.toPx() }
+    val thumbOffsetY = (28.dp - thumbSize) / 2f
 
     Box(
         modifier = modifier
-            .width(68.dp)
-            .height(38.dp)
+            .width(56.dp)
+            .height(34.dp)
             .tactilePressScale(
                 interactionSource = interactionSource,
                 enabled = !isConnecting,
@@ -610,29 +845,26 @@ fun AppleCapsuleSwitch(
             )
             .clip(CircleShape)
             .background(trackColor)
-            .border(
-                width = 0.8.dp,
-                color = if (checked || isConnecting) Color.Transparent else colors.glassBorder,
-                shape = CircleShape,
-            )
+            .border(width = 2.dp, color = borderColor, shape = CircleShape)
             .clickable(
                 enabled = !isConnecting,
                 interactionSource = interactionSource,
-                indication = null,
+                indication = ripple(bounded = true, color = colors.connectedEmerald),
                 onClick = onToggle,
             )
-            .padding(3.dp),
+            .padding(2.dp),
     ) {
         Box(
             modifier = Modifier
                 .graphicsLayer {
-                    translationX = travelPx * thumbProgress
+                    translationX = startOffsetPx + (endOffsetPx - startOffsetPx) * thumbProgress
+                    translationY = with(density) { (thumbOffsetY - 1.dp).coerceAtLeast(0.dp).toPx() }
                 }
-                .size(32.dp)
+                .size(thumbSize)
                 .clip(CircleShape)
                 .background(
                     when {
-                        isConnecting -> colors.background
+                        isConnecting -> colors.onConnectedEmerald
                         checked -> colors.onConnectedEmerald
                         else -> colors.outline
                     },
@@ -641,20 +873,14 @@ fun AppleCapsuleSwitch(
         ) {
             when {
                 isConnecting -> CircularProgressIndicator(
-                    modifier = Modifier.size(16.dp),
+                    modifier = Modifier.size(14.dp),
                     color = colors.connectedEmerald,
                     strokeWidth = 2.dp,
                 )
                 checked -> Icon(
-                    painter = rememberSymbolPainter(MiuixIcons.Symbol.Ok),
+                    painter = painterResource(R.drawable.ic_ms_check_bold),
                     contentDescription = "Connected",
-                    tint = colors.onPrimaryContainer,
-                    modifier = Modifier.size(15.dp),
-                )
-                else -> Icon(
-                    painter = rememberSymbolPainter(MiuixIcons.Symbol.Power),
-                    contentDescription = "Disconnected",
-                    tint = colors.surfaceContainerLow,
+                    tint = colors.connectedEmerald,
                     modifier = Modifier.size(15.dp),
                 )
             }
@@ -663,7 +889,7 @@ fun AppleCapsuleSwitch(
 }
 
 /**
- * Material 3 Expressive switch (checkmark inside checked thumb) matching Stitch 8608726843549178542.
+ * Exact Stitch Material 3 Expressive list switch (`52dp × 32dp`, 2dp border when off, checkmark thumb).
  */
 @Composable
 fun VlessM3Switch(
@@ -673,46 +899,53 @@ fun VlessM3Switch(
 ) {
     val colors = LocalVlessColors.current
     val density = LocalDensity.current
+    val interactionSource = remember { MutableInteractionSource() }
     val trackColor by animateColorAsState(
-        targetValue = if (checked) colors.connectedEmerald else colors.surfaceContainerHigh,
-        animationSpec = tween(180),
+        targetValue = if (checked) colors.connectedEmerald else colors.surfaceContainerHighest,
+        animationSpec = tween(200),
         label = "m3-switch-track",
+    )
+    val borderColor by animateColorAsState(
+        targetValue = if (checked) colors.connectedEmerald else colors.outline,
+        animationSpec = tween(200),
+        label = "m3-switch-border",
     )
     val thumbProgress by animateFloatAsState(
         targetValue = if (checked) 1f else 0f,
         animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMedium),
         label = "m3-switch-progress",
     )
-    val travelPx = with(density) { 20.dp.toPx() }
-    val thumbSize by androidx.compose.animation.core.animateDpAsState(
-        targetValue = if (checked) 24.dp else 18.dp,
+    val thumbSize by animateDpAsState(
+        targetValue = if (checked) 24.dp else 16.dp,
         animationSpec = spring(dampingRatio = 0.75f, stiffness = Spring.StiffnessMedium),
         label = "m3-switch-thumb",
     )
-    val thumbOffsetY = (24.dp - thumbSize) / 2f
+    val startPx = with(density) { 6.dp.toPx() }
+    val endPx = with(density) { 22.dp.toPx() }
+    val thumbOffsetY = (28.dp - thumbSize) / 2f
 
     Box(
         modifier = modifier
-            .width(50.dp)
-            .height(30.dp)
+            .width(52.dp)
+            .height(32.dp)
             .clip(CircleShape)
             .background(trackColor)
             .border(
-                width = if (checked) 0.dp else 1.dp,
-                color = if (checked) Color.Transparent else colors.outlineVariant,
+                width = 2.dp,
+                color = borderColor,
                 shape = CircleShape,
             )
             .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
+                interactionSource = interactionSource,
+                indication = ripple(bounded = true, color = colors.connectedEmerald),
                 onClick = { onCheckedChange(!checked) },
             )
-            .padding(horizontal = 3.dp, vertical = 3.dp),
+            .padding(2.dp),
     ) {
         Box(
             modifier = Modifier
                 .graphicsLayer {
-                    translationX = travelPx * thumbProgress + if (checked) 0f else with(density) { 3.dp.toPx() }
+                    translationX = startPx + (endPx - startPx) * thumbProgress
                     translationY = with(density) { thumbOffsetY.toPx() }
                 }
                 .size(thumbSize)
@@ -722,10 +955,10 @@ fun VlessM3Switch(
         ) {
             if (checked) {
                 Icon(
-                    painter = rememberSymbolPainter(MiuixIcons.Symbol.Ok),
+                    painter = painterResource(R.drawable.ic_ms_check_bold),
                     contentDescription = null,
-                    tint = colors.onPrimaryContainer,
-                    modifier = Modifier.size(13.dp),
+                    tint = colors.connectedEmerald,
+                    modifier = Modifier.size(15.dp),
                 )
             }
         }
@@ -763,4 +996,3 @@ fun Modifier.m3StaggerEnter(
         }
     }
 }
-

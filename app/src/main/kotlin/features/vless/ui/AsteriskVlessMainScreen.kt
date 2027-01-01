@@ -4,18 +4,14 @@
 package features.vless.ui
 
 import android.annotation.SuppressLint
-import android.graphics.RenderEffect as AndroidRenderEffect
-import android.graphics.RuntimeShader
-import android.os.Build
-import androidx.annotation.RequiresApi
+import android.app.Activity
+import androidx.annotation.DrawableRes
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -43,12 +39,14 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -60,49 +58,54 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.view.WindowCompat
 import app.LocalAppServices
 import app.MainPagerState
+import app.R
 import app.rememberMainPagerState
-import kotlin.math.abs
 import kotlin.math.roundToInt
-import top.yukonga.miuix.kmp.blur.Backdrop
-import top.yukonga.miuix.kmp.blur.blur
-import top.yukonga.miuix.kmp.blur.drawBackdrop
-import top.yukonga.miuix.kmp.blur.layerBackdrop
-import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.symbol.GlobalVpn
-import top.yukonga.miuix.kmp.icon.symbol.GridView
-import top.yukonga.miuix.kmp.icon.symbol.Power
-import top.yukonga.miuix.kmp.icon.symbol.Settings
-import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
-import top.yukonga.miuix.kmp.symbol.VariableSymbol
-import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 
 private data class VlessDockTab(
     val title: String,
-    val symbol: VariableSymbol,
+    @DrawableRes val iconRes: Int,
+    @DrawableRes val activeIconRes: Int,
 )
 
 private val VlessDockTabs = listOf(
-    VlessDockTab(title = "Connect", symbol = MiuixIcons.Symbol.Power),
-    VlessDockTab(title = "Nodes", symbol = MiuixIcons.Symbol.GlobalVpn),
-    VlessDockTab(title = "Routing", symbol = MiuixIcons.Symbol.GridView),
-    VlessDockTab(title = "Settings", symbol = MiuixIcons.Symbol.Settings),
+    VlessDockTab(
+        title = "Connect",
+        iconRes = R.drawable.ic_ms_power_settings_new,
+        activeIconRes = R.drawable.ic_ms_power_settings_new_bold,
+    ),
+    VlessDockTab(
+        title = "Nodes",
+        iconRes = R.drawable.ic_ms_hub,
+        activeIconRes = R.drawable.ic_ms_hub_fill,
+    ),
+    VlessDockTab(
+        title = "Routing",
+        iconRes = R.drawable.ic_ms_account_tree,
+        activeIconRes = R.drawable.ic_ms_account_tree_fill,
+    ),
+    VlessDockTab(
+        title = "Settings",
+        iconRes = R.drawable.ic_ms_settings,
+        activeIconRes = R.drawable.ic_ms_settings_fill,
+    ),
 )
 
 @Composable
@@ -113,13 +116,23 @@ fun AsteriskVlessMainScreen(
     ),
     modifier: Modifier = Modifier,
 ) {
-    AsteriskVlessTheme {
+    AsteriskVlessTheme(darkTheme = true) {
         val colors = LocalVlessColors.current
         val services = LocalAppServices.current
+        @Suppress("UNUSED_VARIABLE")
         val controllerState by services.vlessRootController.uiState.collectAsState()
         val batterySaverEnabled = rememberBatterySaverEnabled()
-        val useDockBlur = isRuntimeShaderSupported() && !batterySaverEnabled
-        val dockBackdrop = if (useDockBlur) rememberLayerBackdrop() else null
+
+        val view = LocalView.current
+        if (!view.isInEditMode) {
+            SideEffect {
+                val window = (view.context as? Activity)?.window ?: return@SideEffect
+                WindowCompat.getInsetsController(window, view).run {
+                    isAppearanceLightStatusBars = false
+                    isAppearanceLightNavigationBars = false
+                }
+            }
+        }
 
         val pagerState = mainPagerState.pagerState
         val focusManager = LocalFocusManager.current
@@ -146,96 +159,66 @@ fun AsteriskVlessMainScreen(
                 .fillMaxSize()
                 .background(colors.background),
         ) {
-            val backdropSourceModifier = if (dockBackdrop != null) {
-                Modifier.layerBackdrop(dockBackdrop)
-            } else {
-                Modifier
-            }
-
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .then(backdropSourceModifier),
-            ) {
-                HorizontalPager(
-                    state = pagerState,
-                    beyondViewportPageCount = 0,
-                    userScrollEnabled = false,
-                    modifier = Modifier.fillMaxSize(),
-                ) { pageIndex ->
-                    when (pageIndex) {
-                        0 -> VlessHomeScreen(
-                            backdrop = null,
-                            batterySaverEnabled = batterySaverEnabled,
-                            contentPadding = pagePadding,
-                            onNavigateToNodes = { selectTab(1) },
-                            onNavigateToApps = { selectTab(2) },
-                            onNavigateToSettings = { selectTab(3) },
-                        )
-                        1 -> VlessNodesScreen(
-                            backdrop = null,
-                            batterySaverEnabled = batterySaverEnabled,
-                            contentPadding = pagePadding,
-                        )
-                        2 -> VlessAppsScreen(
-                            backdrop = null,
-                            batterySaverEnabled = batterySaverEnabled,
-                            contentPadding = pagePadding,
-                        )
-                        3 -> VlessSettingsScreen(
-                            backdrop = null,
-                            batterySaverEnabled = batterySaverEnabled,
-                            contentPadding = pagePadding,
-                        )
-                    }
+            HorizontalPager(
+                state = pagerState,
+                beyondViewportPageCount = 0,
+                userScrollEnabled = false,
+                modifier = Modifier.fillMaxSize(),
+            ) { pageIndex ->
+                when (pageIndex) {
+                    0 -> VlessHomeScreen(
+                        backdrop = null,
+                        batterySaverEnabled = batterySaverEnabled,
+                        contentPadding = pagePadding,
+                        onNavigateToNodes = { selectTab(1) },
+                        onNavigateToApps = { selectTab(2) },
+                        onNavigateToSettings = { selectTab(3) },
+                    )
+                    1 -> VlessNodesScreen(
+                        backdrop = null,
+                        batterySaverEnabled = batterySaverEnabled,
+                        contentPadding = pagePadding,
+                    )
+                    2 -> VlessAppsScreen(
+                        backdrop = null,
+                        batterySaverEnabled = batterySaverEnabled,
+                        contentPadding = pagePadding,
+                    )
+                    3 -> VlessSettingsScreen(
+                        backdrop = null,
+                        batterySaverEnabled = batterySaverEnabled,
+                        contentPadding = pagePadding,
+                    )
                 }
             }
 
-            // Safari-style Progressive Top Edge Feather
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .fillMaxWidth()
-                    .height(topInsets.calculateTopPadding() + 18.dp)
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(
-                                colors.background.copy(alpha = 0.92f),
-                                Color.Transparent,
-                            ),
-                        ),
-                    ),
-            )
-
-            // Safari-style Progressive Bottom Edge Feather behind Floating Dock
+            // Subtle bottom canvas fade behind floating M3 nav pill
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .height(bottomInsets.calculateBottomPadding() + 94.dp)
+                    .height(bottomInsets.calculateBottomPadding() + 92.dp)
                     .background(
                         Brush.verticalGradient(
                             colors = listOf(
                                 Color.Transparent,
-                                colors.background.copy(alpha = 0.80f),
-                                colors.background.copy(alpha = 0.97f),
+                                colors.background.copy(alpha = 0.86f),
+                                colors.background,
                             ),
                         ),
                     ),
             )
 
-            // Draggable Single-Pass Liquid Glass Capsule Dock with Subtle Optical Refraction Lens
-            MovingLiquidGlassDock(
+            // Exact Stitch Material 3 Expressive Floating Navigation Bar
+            StitchM3NavigationBar(
                 selectedIndex = mainPagerState.selectedPage,
-                backdrop = dockBackdrop,
-                batterySaverEnabled = batterySaverEnabled,
                 onSelectTab = selectTab,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .padding(
-                        start = 24.dp,
-                        end = 24.dp,
-                        bottom = bottomInsets.calculateBottomPadding() + 16.dp,
+                        start = 16.dp,
+                        end = 16.dp,
+                        bottom = bottomInsets.calculateBottomPadding() + 12.dp,
                     )
                     .widthIn(max = 460.dp)
                     .fillMaxWidth(),
@@ -244,136 +227,34 @@ fun AsteriskVlessMainScreen(
     }
 }
 
-private const val LensRefractionAgsl = """
-uniform shader content;
-uniform float2 uSize;
-uniform float uCornerRadius;
-uniform float uRefractStrength;
-uniform float uIsDark;
-
-half4 main(float2 fragCoord) {
-    float2 halfSize = max(uSize * 0.5, float2(1.0));
-    float cr = min(uCornerRadius, min(halfSize.x, halfSize.y));
-    float2 p = fragCoord - halfSize;
-    float2 inner = max(halfSize - float2(cr), float2(0.0));
-    float2 q = abs(p) - inner;
-    float sdf = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - cr;
-
-    // Smooth convex glass meniscus displacement strictly near the capsule rim
-    float rimWidth = max(cr * 0.82, 1.5);
-    float rimMask = smoothstep(-rimWidth, -0.5, sdf);
-    float pLen = length(p);
-    float2 dir = pLen > 0.001 ? (p / pLen) : float2(0.0, 0.0);
-
-    // Subtle interior magnification + edge bending (monochrome, zero chromatic aberration)
-    float2 centeredUv = halfSize + p * (1.0 - 0.032 * (1.0 - rimMask));
-    float2 sampleCoord = clamp(
-        centeredUv - dir * (rimMask * rimMask * uRefractStrength),
-        float2(0.0),
-        max(uSize, float2(1.0))
-    );
-    half4 col = content.eval(sampleCoord);
-
-    // Delicate top-left / bottom-right specular glass fresnel rim (avoid pow on negative base)
-    float edgeDist = (sdf + 1.1) / 1.5;
-    float edgeBand = exp(-(edgeDist * edgeDist));
-    float fresnelDir = clamp(0.5 - 0.35 * dir.y - 0.15 * dir.x, 0.0, 1.0);
-    half rimAlpha = half(clamp(edgeBand * (0.06 + 0.16 * fresnelDir), 0.0, 1.0));
-    half3 rimTone = uIsDark > 0.5 ? half3(1.0, 1.0, 1.0) : half3(0.0, 0.0, 0.0);
-    col.rgb = mix(col.rgb, rimTone, rimAlpha);
-    return col;
-}
-"""
-
-@RequiresApi(Build.VERSION_CODES.TIRAMISU)
-private fun buildOpticalLensRenderEffect(
-    shader: RuntimeShader,
-    widthPx: Float,
-    heightPx: Float,
-    cornerRadiusPx: Float,
-    refractStrengthPx: Float,
-    isDark: Boolean,
-) = runCatching {
-    shader.setFloatUniform("uSize", widthPx.coerceAtLeast(1f), heightPx.coerceAtLeast(1f))
-    shader.setFloatUniform("uCornerRadius", cornerRadiusPx.coerceAtLeast(1f))
-    shader.setFloatUniform("uRefractStrength", refractStrengthPx)
-    shader.setFloatUniform("uIsDark", if (isDark) 1f else 0f)
-    AndroidRenderEffect.createRuntimeShaderEffect(shader, "content").asComposeRenderEffect()
-}.getOrNull()
-
 @SuppressLint("UnusedBoxWithConstraintsScope")
 @Composable
-private fun MovingLiquidGlassDock(
+private fun StitchM3NavigationBar(
     selectedIndex: Int,
-    backdrop: Backdrop?,
-    batterySaverEnabled: Boolean,
     onSelectTab: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalVlessColors.current
     val density = LocalDensity.current
     val haptics = LocalHapticFeedback.current
-    val dockShape = RoundedCornerShape(50)
-    val lensShape = RoundedCornerShape(50)
-    val canBlur = backdrop != null && isRuntimeShaderSupported() && !batterySaverEnabled
-    val lensShader = remember {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            runCatching { RuntimeShader(LensRefractionAgsl) }.getOrNull()
-        } else {
-            null
-        }
-    }
-    val canRefract = canBlur && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && lensShader != null
-
     val currentOnSelectTab by rememberUpdatedState(onSelectTab)
     val lastTabIndex = VlessDockTabs.lastIndex.toFloat()
 
-    // Drag-to-scrub state (continuous lens tracking with rubber-band edges)
     var isDragging by remember { mutableStateOf(false) }
     var dragIndex by remember { mutableFloatStateOf(selectedIndex.toFloat()) }
-    var dragStretch by remember { mutableFloatStateOf(0f) }
     var lastHapticSlot by remember { mutableIntStateOf(selectedIndex) }
 
-    // Velocity-coupled horizontal droplet stretch on taps (settles cleanly to 0 idle)
-    val dropletStretch = remember { Animatable(0f) }
-    LaunchedEffect(selectedIndex) {
-        if (!batterySaverEnabled && !isDragging) {
-            dropletStretch.snapTo(0f)
-            dropletStretch.animateTo(1f, tween(110, easing = FastOutSlowInEasing))
-            dropletStretch.animateTo(0f, spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMedium))
-        }
-    }
-
-    // Single crisp 16dp GPU backdrop blur strictly on the floating dock capsule
-    val outerBlurModifier = if (canBlur) {
-        Modifier.drawBackdrop(
-            backdrop = backdrop,
-            shape = { dockShape },
-            effects = { blur(16.dp.toPx()) },
-        )
-    } else {
-        Modifier
-    }
-
-    Box(
-        modifier = modifier
-            .height(62.dp)
-            .clip(dockShape)
-            .then(outerBlurModifier)
-            .background(
-                colors.surfaceContainerHigh.copy(alpha = 0.94f),
-                dockShape,
-            )
-            .border(
-                width = 0.8.dp,
-                color = colors.outlineVariant.copy(alpha = 0.55f),
-                shape = dockShape,
-            ),
+    Surface(
+        modifier = modifier.height(66.dp),
+        shape = CircleShape,
+        color = colors.surfaceContainerHigh,
+        border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.48f)),
+        shadowElevation = 6.dp,
     ) {
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(5.dp)
+                .padding(horizontal = 6.dp, vertical = 6.dp)
                 .pointerInput(selectedIndex, lastTabIndex) {
                     val slotW = size.width.toFloat() / VlessDockTabs.size
                     detectHorizontalDragGestures(
@@ -382,20 +263,13 @@ private fun MovingLiquidGlassDock(
                             isDragging = true
                             val raw = ((offset.x / slotW) - 0.5f).coerceIn(0f, lastTabIndex)
                             dragIndex = raw
-                            dragStretch = 0.35f
                             lastHapticSlot = raw.roundToInt().coerceIn(0, VlessDockTabs.lastIndex)
                         },
-                        onHorizontalDrag = { change, dragAmount ->
+                        onHorizontalDrag = { change, _ ->
                             if (slotW <= 1f) return@detectHorizontalDragGestures
                             change.consume()
                             val raw = ((change.position.x / slotW) - 0.5f)
-                            dragIndex = when {
-                                raw < 0f -> (raw * 0.25f).coerceAtLeast(-0.12f)
-                                raw > lastTabIndex -> lastTabIndex + ((raw - lastTabIndex) * 0.25f).coerceAtMost(0.12f)
-                                else -> raw
-                            }
-                            val speedFactor = (abs(dragAmount) / 28f).coerceIn(0.25f, 1.15f)
-                            dragStretch = speedFactor
+                            dragIndex = raw.coerceIn(-0.08f, lastTabIndex + 0.08f)
                             val snapped = dragIndex.roundToInt().coerceIn(0, VlessDockTabs.lastIndex)
                             if (snapped != lastHapticSlot) {
                                 lastHapticSlot = snapped
@@ -405,12 +279,10 @@ private fun MovingLiquidGlassDock(
                         onDragEnd = {
                             val target = dragIndex.roundToInt().coerceIn(0, VlessDockTabs.lastIndex)
                             isDragging = false
-                            dragStretch = 0f
                             currentOnSelectTab(target)
                         },
                         onDragCancel = {
                             isDragging = false
-                            dragStretch = 0f
                         },
                     )
                 },
@@ -420,90 +292,41 @@ private fun MovingLiquidGlassDock(
             val springIndex by animateFloatAsState(
                 targetValue = if (isDragging) dragIndex else selectedIndex.toFloat(),
                 animationSpec = spring(
-                    dampingRatio = if (isDragging) 1.0f else 0.78f,
-                    stiffness = if (isDragging) Spring.StiffnessHigh else 460f,
+                    dampingRatio = if (isDragging) 1f else 0.78f,
+                    stiffness = if (isDragging) Spring.StiffnessHigh else 440f,
                 ),
-                label = "liquid-lens-index",
+                label = "m3-nav-indicator-index",
             )
-            val activeLensIndex = if (isDragging) dragIndex else springIndex
-            val activeSlot = activeLensIndex.roundToInt().coerceIn(0, VlessDockTabs.lastIndex)
-            val dragLift by animateFloatAsState(
-                targetValue = if (isDragging) 1f else 0f,
-                animationSpec = spring(dampingRatio = 0.76f, stiffness = Spring.StiffnessMedium),
-                label = "liquid-lens-lift",
-            )
+            val activeIndex = if (isDragging) dragIndex else springIndex
+            val activeSlot = activeIndex.roundToInt().coerceIn(0, VlessDockTabs.lastIndex)
 
-            // Subtle convex optical refraction of live blurred pixels behind the sliding lens (API 33+)
-            val lensRefractionModifier = if (canRefract) {
-                val refractStrengthPx = with(density) { (3.2f + 2.4f * dragLift).dp.toPx() }
-                Modifier.drawBackdrop(
-                    backdrop = backdrop,
-                    shape = { lensShape },
-                    effects = {
-                        blur(10.dp.toPx())
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                            val optical = buildOpticalLensRenderEffect(
-                                shader = lensShader,
-                                widthPx = size.width,
-                                heightPx = size.height,
-                                cornerRadiusPx = size.height * 0.5f,
-                                refractStrengthPx = refractStrengthPx,
-                                isDark = colors.isDark,
-                            )
-                            if (optical != null) {
-                                val previous = renderEffect
-                                renderEffect = if (previous != null) {
-                                    runCatching {
-                                        AndroidRenderEffect.createChainEffect(
-                                            optical.asAndroidRenderEffect(),
-                                            previous.asAndroidRenderEffect(),
-                                        ).asComposeRenderEffect()
-                                    }.getOrElse { previous }
-                                } else {
-                                    optical
-                                }
-                            }
-                        }
-                    },
-                )
-            } else {
-                Modifier
-            }
-
-            // Moving Monochrome Glass Lens animated purely on GPU RenderNode (0 layout passes)
+            // Active Material 3 Expressive tonal indicator pill (`#2E3C4E`)
             Box(
                 modifier = Modifier
-                    .graphicsLayer {
-                        val stretch = if (isDragging) dragStretch else dropletStretch.value
-                        translationX = slotWidthPx * activeLensIndex
-                        scaleX = 1f + (stretch * 0.12f) + (dragLift * 0.04f)
-                        scaleY = 1f - (stretch * 0.05f) + (dragLift * 0.03f)
-                    }
+                    .graphicsLayer { translationX = slotWidthPx * activeIndex }
                     .width(slotWidth)
                     .fillMaxHeight()
-                    .clip(lensShape)
-                    .then(lensRefractionModifier)
-                    .background(
-                        colors.secondaryContainer.copy(alpha = 0.88f + 0.08f * dragLift),
-                        lensShape,
-                    )
+                    .clip(CircleShape)
+                    .background(colors.secondaryContainer)
                     .border(
-                        width = 0.75.dp,
-                        color = colors.outlineVariant.copy(alpha = 0.45f + 0.2f * dragLift),
-                        shape = lensShape,
+                        width = 0.8.dp,
+                        color = colors.secondary.copy(alpha = 0.22f),
+                        shape = CircleShape,
                     ),
             )
 
             Row(modifier = Modifier.fillMaxSize()) {
                 VlessDockTabs.forEachIndexed { index, tab ->
                     val isSelected = index == activeSlot
-                    val tintColor by animateColorAsState(
-                        targetValue = when {
-                            isSelected -> colors.onSecondaryContainer
-                            else -> colors.onSurfaceVariant
-                        },
-                        animationSpec = tween(140),
-                        label = "dock-item-tint",
+                    val iconTint by animateColorAsState(
+                        targetValue = if (isSelected) colors.onSurface else colors.onSurfaceVariant,
+                        animationSpec = tween(160),
+                        label = "m3-nav-icon-tint",
+                    )
+                    val labelTint by animateColorAsState(
+                        targetValue = if (isSelected) colors.onSurface else colors.onSurfaceVariant,
+                        animationSpec = tween(160),
+                        label = "m3-nav-label-tint",
                     )
                     val interactionSource = remember { MutableInteractionSource() }
 
@@ -511,27 +334,29 @@ private fun MovingLiquidGlassDock(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight()
-                            .clip(lensShape)
+                            .clip(CircleShape)
                             .clickable(
                                 interactionSource = interactionSource,
-                                indication = null,
+                                indication = ripple(bounded = true, color = colors.secondary.copy(alpha = 0.28f)),
                             ) { onSelectTab(index) },
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center,
+                        verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
                     ) {
                         Icon(
-                            painter = rememberSymbolPainter(tab.symbol),
+                            painter = painterResource(if (isSelected) tab.activeIconRes else tab.iconRes),
                             contentDescription = tab.title,
-                            tint = tintColor,
-                            modifier = Modifier.size(19.dp),
+                            tint = iconTint,
+                            modifier = Modifier.size(20.dp),
                         )
                         Text(
                             text = tab.title,
-                            style = MaterialTheme.typography.labelMedium.copy(
-                                fontSize = 10.sp,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 11.sp,
+                                lineHeight = 13.sp,
                                 fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                letterSpacing = 0.1.sp,
                             ),
-                            color = tintColor,
+                            color = labelTint,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )

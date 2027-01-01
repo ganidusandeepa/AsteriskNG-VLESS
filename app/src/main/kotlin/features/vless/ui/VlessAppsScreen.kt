@@ -14,6 +14,7 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -43,9 +44,9 @@ import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -70,11 +71,13 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.LocalAppServices
+import app.R
 import app.modes.ProxyAppListModeBlacklist
 import app.modes.ProxyAppListModeGlobal
 import app.modes.ProxyAppListModeWhitelist
@@ -88,10 +91,6 @@ import system.ANDROID_PACKAGE_SCOPE_USER
 import system.InstalledPackageInfo
 import system.toAndroidUserId
 import top.yukonga.miuix.kmp.blur.Backdrop
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.symbol.Search
-import top.yukonga.miuix.kmp.icon.symbol.SearchBoxClear
-import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 
 private data class SplitModeTab(
     val mode: Int,
@@ -166,85 +165,67 @@ fun VlessAppsScreen(
         modifier = modifier
             .fillMaxSize()
             .padding(
-                top = contentPadding.calculateTopPadding() + 12.dp,
-                start = 20.dp,
-                end = 20.dp,
+                top = contentPadding.calculateTopPadding() + 14.dp,
+                start = 16.dp,
+                end = 16.dp,
             ),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        // Bold Left-Aligned Header
+        // Stitch Routing Header: Title + subtitle left, filter & count pills right
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Text(
-                text = "Routing",
-                style = MaterialTheme.typography.titleLarge,
-                color = colors.onSurface,
-                maxLines = 1,
-            )
+            Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                Text(
+                    text = "Routing",
+                    style = MaterialTheme.typography.displaySmall,
+                    color = colors.onSurface,
+                    maxLines = 1,
+                )
+                Text(
+                    text = "App Split Policy & Packet Topology",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.onSurfaceVariant,
+                    maxLines = 1,
+                )
+            }
 
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                LiquidGlassSurface(
-                    shape = RoundedCornerShape(50),
-                    backdrop = backdrop,
-                    blurRadius = 18.dp,
-                    containerColor = if (showSystemApps) {
-                        colors.rootBlue.copy(alpha = 0.16f)
-                    } else {
-                        colors.surfaceContainer
-                    },
-                    glassAlpha = 0.78f,
-                    borderColor = if (showSystemApps) colors.rootBlue.copy(alpha = 0.36f) else colors.glassBorder,
-                    batterySaverEnabled = batterySaverEnabled,
-                    modifier = Modifier.tactileClickable {
+                Surface(
+                    shape = CircleShape,
+                    color = if (showSystemApps) colors.secondaryContainer else colors.surfaceContainerHighest,
+                    border = BorderStroke(0.8.dp, if (showSystemApps) colors.secondary.copy(alpha = 0.4f) else colors.outlineVariant.copy(alpha = 0.4f)),
+                    onClick = {
                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         showSystemApps = !showSystemApps
                     },
                 ) {
                     Text(
-                        text = if (showSystemApps) "All Apps" else "User Apps",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = if (showSystemApps) colors.rootBlue else colors.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
+                        text = if (showSystemApps) "All" else "User",
+                        style = MaterialTheme.typography.labelLarge.copy(fontSize = 11.sp),
+                        color = if (showSystemApps) colors.onSecondaryContainer else colors.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                     )
                 }
 
-                LiquidGlassSurface(
-                    shape = RoundedCornerShape(50),
-                    backdrop = backdrop,
-                    blurRadius = 18.dp,
-                    containerColor = colors.surfaceContainer,
-                    glassAlpha = 0.78f,
-                    batterySaverEnabled = batterySaverEnabled,
-                ) {
-                    Text(
-                        text = if (state.appSplitMode == ProxyAppListModeGlobal) {
-                            "Global"
-                        } else {
-                            "${state.selectedAppKeys.size} Active"
-                        },
-                        style = VlessMonoStyle.copy(fontSize = 11.sp, fontWeight = FontWeight.SemiBold),
-                        color = colors.rootBlue,
-                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
-                    )
-                }
+                M3StatusPill(
+                    text = if (state.appSplitMode == ProxyAppListModeGlobal) {
+                        "Global"
+                    } else {
+                        "${state.selectedAppKeys.size} Selected"
+                    },
+                    containerColor = colors.secondaryContainer,
+                    contentColor = colors.onSecondaryContainer,
+                )
             }
         }
 
-        // Architectural Kernel Packet Topology Schematic (Stitch AMOLED)
-        KernelPacketTopologyCard(
-            isRunning = state.isRunning,
-            normalVpnActive = state.activeNormalVpn.hasActiveNormalVpn,
-            coexistenceEnabled = state.normalVpnCoexistenceEnabled,
-            batterySaverEnabled = batterySaverEnabled,
-        )
-
-        // Apple-Style Segmented Control
+        // Stitch Segmented Mode Control (pill track, #2E3C4E indicator)
         AppleSegmentedModeControl(
             selectedMode = state.appSplitMode,
             onSelectMode = { mode ->
@@ -256,52 +237,57 @@ fun VlessAppsScreen(
             },
         )
 
-        // Search Field
-        LiquidGlassSurface(
-            shape = RoundedCornerShape(14.dp),
-            backdrop = backdrop,
-            blurRadius = 18.dp,
-            containerColor = colors.surfaceContainer,
-            glassAlpha = 0.78f,
+        // Kernel Packet Topology Card
+        KernelPacketTopologyCard(
+            isRunning = state.isRunning,
+            normalVpnActive = state.activeNormalVpn.hasActiveNormalVpn,
+            coexistenceEnabled = state.normalVpnCoexistenceEnabled,
             batterySaverEnabled = batterySaverEnabled,
+        )
+
+        // Stitch Search Pill
+        M3TonalCard(
+            shape = CircleShape,
+            containerColor = colors.surfaceContainer,
+            borderColor = colors.outlineVariant.copy(alpha = 0.45f),
             modifier = Modifier.fillMaxWidth(),
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 11.dp),
+                    .padding(horizontal = 16.dp, vertical = 11.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(9.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Icon(
-                    painter = rememberSymbolPainter(MiuixIcons.Symbol.Search),
+                    painter = painterResource(R.drawable.ic_ms_search),
                     contentDescription = null,
-                    tint = colors.outline,
-                    modifier = Modifier.size(16.dp),
+                    tint = colors.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp),
                 )
                 Box(modifier = Modifier.weight(1f)) {
                     if (searchQuery.isEmpty()) {
                         Text(
-                            text = "Filter installed apps or packages...",
+                            text = "Search installed apps...",
                             style = MaterialTheme.typography.bodyMedium,
-                            color = colors.outline,
+                            color = colors.onSurfaceVariant,
                         )
                     }
                     BasicTextField(
                         state = searchState,
                         lineLimits = TextFieldLineLimits.SingleLine,
                         textStyle = MaterialTheme.typography.bodyMedium.copy(color = colors.onSurface),
-                        cursorBrush = SolidColor(colors.rootBlue),
+                        cursorBrush = SolidColor(colors.connectedEmerald),
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
                 if (searchQuery.isNotEmpty()) {
                     Icon(
-                        painter = rememberSymbolPainter(MiuixIcons.Symbol.SearchBoxClear),
+                        painter = painterResource(R.drawable.ic_ms_close),
                         contentDescription = "Clear search",
                         tint = colors.onSurfaceVariant,
                         modifier = Modifier
-                            .size(16.dp)
+                            .size(18.dp)
                             .clickable { searchState.clearText() },
                     )
                 }
@@ -309,13 +295,9 @@ fun VlessAppsScreen(
         }
 
         if (state.appSplitMode == ProxyAppListModeGlobal) {
-            LiquidGlassSurface(
+            M3TonalCard(
                 shape = RoundedCornerShape(16.dp),
-                backdrop = backdrop,
-                blurRadius = 18.dp,
                 containerColor = colors.surfaceContainer,
-                glassAlpha = 0.76f,
-                batterySaverEnabled = batterySaverEnabled,
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Text(
@@ -327,6 +309,13 @@ fun VlessAppsScreen(
             }
         }
 
+        Text(
+            text = if (state.appSplitMode == ProxyAppListModeGlobal) "ALL INSTALLED APPS" else "SELECTED APPS",
+            style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.55.sp),
+            color = colors.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 2.dp),
+        )
+
         if (isLoading) {
             Box(
                 modifier = Modifier
@@ -335,36 +324,24 @@ fun VlessAppsScreen(
                 contentAlignment = Alignment.Center,
             ) {
                 CircularProgressIndicator(
-                    color = colors.rootBlue,
+                    color = colors.connectedEmerald,
                     strokeWidth = 2.8.dp,
                 )
             }
         } else {
-            val switchColors = SwitchDefaults.colors(
-                checkedThumbColor = colors.onConnectedEmerald,
-                checkedTrackColor = colors.connectedEmerald,
-                uncheckedThumbColor = colors.outline,
-                uncheckedTrackColor = colors.surfaceContainerHigh,
-                uncheckedBorderColor = colors.outlineVariant,
-            )
-            // Unified Grouped Inset Glass List (virtualized + memoized SwitchColors)
             LazyColumn(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f),
                 contentPadding = PaddingValues(
-                    bottom = contentPadding.calculateBottomPadding() + 108.dp,
+                    bottom = contentPadding.calculateBottomPadding() + 104.dp,
                 ),
             ) {
                 if (filteredPackages.isEmpty()) {
                     item(key = "apps-empty") {
-                        LiquidGlassSurface(
-                            shape = RoundedCornerShape(20.dp),
-                            backdrop = backdrop,
-                            blurRadius = 18.dp,
+                        M3TonalCard(
+                            shape = RoundedCornerShape(16.dp),
                             containerColor = colors.surfaceContainer,
-                            glassAlpha = 0.80f,
-                            batterySaverEnabled = batterySaverEnabled,
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Text(
@@ -383,8 +360,8 @@ fun VlessAppsScreen(
                 ) { index, pkg ->
                     val isFirst = index == 0
                     val isLast = index == filteredPackages.lastIndex
-                    val topCorner = if (isFirst) 22.dp else 0.dp
-                    val bottomCorner = if (isLast) 22.dp else 0.dp
+                    val topCorner = if (isFirst) 16.dp else 0.dp
+                    val bottomCorner = if (isLast) 16.dp else 0.dp
                     val rowShape = RoundedCornerShape(
                         topStart = topCorner,
                         topEnd = topCorner,
@@ -412,15 +389,15 @@ fun VlessAppsScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(rowShape)
-                            .background(colors.surfaceContainer.copy(alpha = if (colors.isDark) 0.88f else 0.98f))
+                            .background(colors.surfaceContainer)
                             .clickable(enabled = interactive) { toggleApp(!isChecked) },
                     ) {
                         if (!isFirst) {
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(start = 66.dp, end = 16.dp)
-                                    .height(0.7.dp)
+                                    .padding(start = 66.dp, end = 14.dp)
+                                    .height(0.8.dp)
                                     .background(colors.hairlineDivider),
                             )
                         }
@@ -428,14 +405,14 @@ fun VlessAppsScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                                .padding(horizontal = 14.dp, vertical = 11.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(38.dp)
-                                    .clip(RoundedCornerShape(10.dp))
+                                    .size(40.dp)
+                                    .clip(RoundedCornerShape(12.dp))
                                     .background(colors.surfaceContainerHigh),
                                 contentAlignment = Alignment.Center,
                             ) {
@@ -463,33 +440,24 @@ fun VlessAppsScreen(
                                 )
                                 Text(
                                     text = pkg.packageName,
-                                    style = VlessMonoStyle.copy(fontSize = 11.sp),
+                                    style = VlessMonoSmallStyle.copy(fontSize = 11.sp),
                                     color = colors.onSurfaceVariant,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
                                 if (isNormalVpnBypassed) {
-                                    Box(
-                                        modifier = Modifier
-                                            .padding(top = 2.dp)
-                                            .clip(RoundedCornerShape(6.dp))
-                                            .background(colors.rootBlue.copy(alpha = 0.14f))
-                                            .padding(horizontal = 6.dp, vertical = 2.dp),
-                                    ) {
-                                        Text(
-                                            text = "Normal VPN Bypass",
-                                            style = MaterialTheme.typography.labelMedium.copy(fontSize = 10.sp),
-                                            color = colors.rootBlue,
-                                        )
-                                    }
+                                    M3StatusPill(
+                                        text = "Normal VPN Bypass",
+                                        containerColor = colors.secondaryContainer,
+                                        contentColor = colors.onSecondaryContainer,
+                                        modifier = Modifier.padding(top = 2.dp),
+                                    )
                                 }
                             }
 
-                            Switch(
+                            VlessM3Switch(
                                 checked = if (interactive) isChecked else true,
-                                onCheckedChange = if (interactive) toggleApp else null,
-                                enabled = interactive,
-                                colors = switchColors,
+                                onCheckedChange = { next -> if (interactive) toggleApp(next) },
                             )
                         }
                     }
@@ -512,18 +480,18 @@ private fun AppleSegmentedModeControl(
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxWidth()
-            .height(42.dp)
-            .clip(RoundedCornerShape(14.dp))
-            .background(if (colors.isDark) colors.surfaceContainer else colors.surfaceContainerHigh)
-            .border(0.7.dp, colors.glassBorder, RoundedCornerShape(14.dp))
-            .padding(3.dp),
+            .height(44.dp)
+            .clip(CircleShape)
+            .background(colors.surfaceContainer)
+            .border(1.dp, colors.outlineVariant.copy(alpha = 0.42f), CircleShape)
+            .padding(4.dp),
     ) {
         val tabWidth = maxWidth / SplitModeTabs.size
         val tabWidthPx = with(density) { tabWidth.toPx() }
         val animatedIndex by animateFloatAsState(
             targetValue = selectedIdx.toFloat(),
             animationSpec = spring(dampingRatio = 0.80f, stiffness = 460f),
-            label = "apple-seg-index",
+            label = "m3-seg-index",
         )
 
         Box(
@@ -533,16 +501,15 @@ private fun AppleSegmentedModeControl(
                 }
                 .width(tabWidth)
                 .fillMaxHeight()
-                .clip(RoundedCornerShape(11.dp))
-                .background(colors.secondaryContainer)
-                .border(0.7.dp, colors.outlineVariant.copy(alpha = 0.55f), RoundedCornerShape(11.dp)),
+                .clip(CircleShape)
+                .background(colors.secondaryContainer),
         )
 
         Row(modifier = Modifier.fillMaxSize()) {
             SplitModeTabs.forEach { tab ->
                 val isSelected = tab.mode == selectedMode
                 val labelColor by animateColorAsState(
-                    targetValue = if (isSelected) colors.onSurface else colors.onSurfaceVariant,
+                    targetValue = if (isSelected) colors.onSecondaryContainer else colors.onSurfaceVariant,
                     animationSpec = tween(150),
                     label = "seg-label-color",
                 )
@@ -551,16 +518,16 @@ private fun AppleSegmentedModeControl(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight()
-                        .clip(RoundedCornerShape(11.dp))
+                        .clip(CircleShape)
                         .clickable(
                             interactionSource = interactionSource,
-                            indication = null,
+                            indication = ripple(bounded = true, color = colors.secondary.copy(alpha = 0.25f)),
                         ) { onSelectMode(tab.mode) },
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
                         text = tab.label,
-                        style = MaterialTheme.typography.titleMedium.copy(fontSize = 12.5.sp),
+                        style = MaterialTheme.typography.labelLarge,
                         color = labelColor,
                     )
                 }
@@ -603,22 +570,12 @@ private fun KernelPacketTopologyCard(
                 style = MaterialTheme.typography.labelMedium.copy(fontSize = 10.sp),
                 color = colors.onSurfaceVariant,
             )
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(6.dp)
-                        .clip(CircleShape)
-                        .background(if (isRunning) colors.connectedEmerald else colors.outline),
-                )
-                Text(
-                    text = if (isRunning) "TPROXY ACTIVE" else "STANDBY",
-                    style = VlessMonoStyle.copy(fontSize = 9.5.sp, fontWeight = FontWeight.SemiBold),
-                    color = if (isRunning) colors.connectedEmerald else colors.onSurfaceVariant,
-                )
-            }
+            M3StatusPill(
+                text = if (isRunning) "0 FPS IDLE" else "STANDBY",
+                containerColor = if (isRunning) colors.primaryContainer.copy(alpha = 0.72f) else colors.surfaceContainerHighest,
+                contentColor = if (isRunning) colors.onPrimaryContainer else colors.onSurfaceVariant,
+                mono = true,
+            )
         }
 
         Row(

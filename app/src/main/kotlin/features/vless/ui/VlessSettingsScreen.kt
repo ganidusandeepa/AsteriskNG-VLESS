@@ -83,14 +83,10 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import system.ANDROID_PACKAGE_SCOPE_ALL
 import system.InstalledPackageInfo
+import androidx.annotation.DrawableRes
+import androidx.compose.ui.res.painterResource
+import app.R
 import top.yukonga.miuix.kmp.blur.Backdrop
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.symbol.Activity
-import top.yukonga.miuix.kmp.icon.symbol.AuthenticityCheck
-import top.yukonga.miuix.kmp.icon.symbol.BatteryPowerSavingMode
-import top.yukonga.miuix.kmp.icon.symbol.ChevronForward
-import top.yukonga.miuix.kmp.icon.symbol.ConnectionSpeed
-import top.yukonga.miuix.kmp.icon.symbol.GlobalVpn
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -99,22 +95,6 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.width
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
-import top.yukonga.miuix.kmp.icon.symbol.ConvertFile
-import top.yukonga.miuix.kmp.icon.symbol.GridView
-import top.yukonga.miuix.kmp.icon.symbol.Info
-import top.yukonga.miuix.kmp.icon.symbol.MindMap
-import top.yukonga.miuix.kmp.icon.symbol.Ok
-import top.yukonga.miuix.kmp.icon.symbol.Power
-import top.yukonga.miuix.kmp.icon.symbol.Refresh
-import top.yukonga.miuix.kmp.icon.symbol.Replace
-import top.yukonga.miuix.kmp.icon.symbol.Reset
-import top.yukonga.miuix.kmp.icon.symbol.Search
-import top.yukonga.miuix.kmp.icon.symbol.Share
-import top.yukonga.miuix.kmp.icon.symbol.Sleep
-import top.yukonga.miuix.kmp.icon.symbol.Stopwatch
-import top.yukonga.miuix.kmp.icon.symbol.Tune
-import top.yukonga.miuix.kmp.symbol.VariableSymbol
-import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -158,8 +138,8 @@ fun VlessSettingsScreen(
             .verticalScroll(rememberScrollState())
             .padding(
                 top = contentPadding.calculateTopPadding() + 12.dp,
-                start = 20.dp,
-                end = 20.dp,
+                start = 16.dp,
+                end = 16.dp,
                 bottom = contentPadding.calculateBottomPadding() + 108.dp,
             ),
         verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -170,11 +150,18 @@ fun VlessSettingsScreen(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Text(
-                text = "Settings",
-                style = MaterialTheme.typography.titleLarge,
-                color = colors.onSurface,
-            )
+            Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                Text(
+                    text = "Settings",
+                    style = MaterialTheme.typography.displaySmall,
+                    color = colors.onSurface,
+                )
+                Text(
+                    text = "Root Engine · Sharing · Automation",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.onSurfaceVariant,
+                )
+            }
 
             val rootBadgeColor = when (state.rootAvailable) {
                 true -> colors.connectedEmerald
@@ -182,7 +169,7 @@ fun VlessSettingsScreen(
                 null -> colors.latencyAmber
             }
             val rootBadgeText = when (state.rootAvailable) {
-                true -> "su · Root"
+                true -> "Root Active"
                 false -> "No Root"
                 null -> "Checking..."
             }
@@ -305,7 +292,7 @@ fun VlessSettingsScreen(
                             ) {
                                 if (selected) {
                                     Icon(
-                                        painter = rememberSymbolPainter(MiuixIcons.Symbol.Ok),
+                                        painter = painterResource(R.drawable.ic_ms_check_bold),
                                         contentDescription = null,
                                         tint = colors.onPrimaryContainer,
                                         modifier = Modifier.size(13.dp),
@@ -347,7 +334,7 @@ fun VlessSettingsScreen(
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
                 SettingsSwitchRow(
-                    symbol = MiuixIcons.Symbol.BatteryPowerSavingMode,
+                    iconRes = R.drawable.ic_ms_battery_saver,
                     badgeColor = colors.rootBlue,
                     title = "Deep Sleep Freeze",
                     subtitle = "Suspend idle core wakeups when off-screen",
@@ -359,7 +346,7 @@ fun VlessSettingsScreen(
                 )
                 SettingsInsetDivider()
                 SettingsSwitchRow(
-                    symbol = MiuixIcons.Symbol.Sleep,
+                    iconRes = R.drawable.ic_ms_bedtime,
                     badgeColor = colors.onSurfaceVariant,
                     title = "Silent Traffic Mode",
                     subtitle = "Disable notification polling for 0 idle wakeups",
@@ -388,7 +375,7 @@ fun VlessSettingsScreen(
                     else -> "Opt-in BBR, fq pacing & MTU probing (reversible)"
                 }
                 SettingsSwitchRow(
-                    symbol = MiuixIcons.Symbol.ConnectionSpeed,
+                    iconRes = R.drawable.ic_ms_speed,
                     badgeColor = colors.connectedEmerald,
                     title = "Low-Latency TCP (BBR)",
                     subtitle = tcpSubtitle,
@@ -415,8 +402,8 @@ fun VlessSettingsScreen(
                 )
                 SettingsInsetDivider()
                 SettingsSwitchRow(
-                    symbol = MiuixIcons.Symbol.Tune,
-                    badgeColor = colors.onSurfaceVariant,
+                    iconRes = R.drawable.ic_ms_tune,
+                    badgeColor = colors.secondary,
                     title = "Packet Sniffing",
                     subtitle = if (appState.enableSniffing) {
                         "On · Required for domain/geosite routing rules"
@@ -446,7 +433,7 @@ fun VlessSettingsScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    IconBadge(symbol = MiuixIcons.Symbol.ConnectionSpeed, tint = colors.latencyAmber)
+                    IconBadge(iconRes = R.drawable.ic_ms_network_check, tint = colors.latencyAmber)
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
                             text = "Full-Speed Direct Preset",
@@ -488,7 +475,7 @@ fun VlessSettingsScreen(
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
                 SettingsSwitchRow(
-                    symbol = MiuixIcons.Symbol.AuthenticityCheck,
+                    iconRes = R.drawable.ic_ms_verified_user,
                     badgeColor = colors.connectedEmerald,
                     title = "Auto-Ignore tun+ Interfaces",
                     subtitle = if (state.activeNormalVpn.hasActiveNormalVpn) {
@@ -504,8 +491,8 @@ fun VlessSettingsScreen(
                 )
                 SettingsInsetDivider()
                 SettingsSwitchRow(
-                    symbol = MiuixIcons.Symbol.GlobalVpn,
-                    badgeColor = colors.onSurface,
+                    iconRes = R.drawable.ic_ms_merge_type,
+                    badgeColor = colors.secondary,
                     title = "NetMerge FOSS Coexistence",
                     subtitle = if (state.activeNormalVpn.netMergeInstalled) {
                         "org.netmerge.android detected · UID auto-bypassed"
@@ -527,7 +514,7 @@ fun VlessSettingsScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    IconBadge(symbol = MiuixIcons.Symbol.GridView, tint = colors.rootBlue)
+                    IconBadge(iconRes = R.drawable.ic_ms_apps, tint = colors.secondary)
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
                             text = "Bypassed VPN Apps",
@@ -560,7 +547,7 @@ fun VlessSettingsScreen(
                             color = colors.rootBlue,
                         )
                         Icon(
-                            painter = rememberSymbolPainter(MiuixIcons.Symbol.ChevronForward),
+                            painter = painterResource(R.drawable.ic_ms_chevron_right),
                             contentDescription = null,
                             tint = colors.rootBlue,
                             modifier = Modifier.size(12.dp),
@@ -606,7 +593,7 @@ fun VlessSettingsScreen(
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
                 SettingsSwitchRow(
-                    symbol = MiuixIcons.Symbol.GlobalVpn,
+                    iconRes = R.drawable.ic_ms_wifi_tethering,
                     badgeColor = colors.connectedEmerald,
                     title = "Wi-Fi Hotspot",
                     subtitle = "Share root VPN over wlan+, ap+, softap+",
@@ -615,8 +602,8 @@ fun VlessSettingsScreen(
                 )
                 SettingsInsetDivider()
                 SettingsSwitchRow(
-                    symbol = MiuixIcons.Symbol.ConnectionSpeed,
-                    badgeColor = colors.rootBlue,
+                    iconRes = R.drawable.ic_ms_usb,
+                    badgeColor = colors.onSurfaceVariant,
                     title = "USB Tethering",
                     subtitle = "Share root VPN over rndis+, usb+, ncm+",
                     checked = usbTetherPrefixes.any { it in activeExt },
@@ -624,7 +611,7 @@ fun VlessSettingsScreen(
                 )
                 SettingsInsetDivider()
                 SettingsSwitchRow(
-                    symbol = MiuixIcons.Symbol.Tune,
+                    iconRes = R.drawable.ic_ms_router,
                     badgeColor = colors.onSurfaceVariant,
                     title = "Bluetooth Tethering",
                     subtitle = "Share root VPN over bnep+, bt-pan+",
@@ -633,7 +620,7 @@ fun VlessSettingsScreen(
                 )
                 SettingsInsetDivider()
                 SettingsSwitchRow(
-                    symbol = MiuixIcons.Symbol.GridView,
+                    iconRes = R.drawable.ic_ms_dns,
                     badgeColor = colors.onSurfaceVariant,
                     title = "Ethernet Sharing",
                     subtitle = "Share root VPN over eth+",
@@ -695,7 +682,7 @@ fun VlessSettingsScreen(
                                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
                                 Icon(
-                                    painter = rememberSymbolPainter(MiuixIcons.Symbol.Refresh),
+                                    painter = painterResource(R.drawable.ic_ms_refresh),
                                     contentDescription = "Refresh tether clients",
                                     tint = colors.onSurface,
                                     modifier = Modifier.size(12.dp),
@@ -749,8 +736,8 @@ fun VlessSettingsScreen(
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
                 SettingsSwitchRow(
-                    symbol = MiuixIcons.Symbol.Activity,
-                    badgeColor = colors.rootBlue,
+                    iconRes = R.drawable.ic_ms_vital_signs,
+                    badgeColor = colors.connectedEmerald,
                     title = "Keep Mobile Data Alive",
                     subtitle = when {
                         !kaCfg.enabled -> "HTTP Range bursts to speedtest.net / fast.com"
@@ -776,7 +763,7 @@ fun VlessSettingsScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    IconBadge(symbol = MiuixIcons.Symbol.ConnectionSpeed, tint = colors.connectedEmerald)
+                    IconBadge(iconRes = R.drawable.ic_ms_tune, tint = colors.onSurfaceVariant)
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
                             text = "Target, Burst Size & Interval",
@@ -797,7 +784,7 @@ fun VlessSettingsScreen(
                         )
                     }
                     Icon(
-                        painter = rememberSymbolPainter(MiuixIcons.Symbol.ChevronForward),
+                        painter = painterResource(R.drawable.ic_ms_chevron_right),
                         contentDescription = null,
                         tint = colors.outline,
                         modifier = Modifier.size(14.dp),
@@ -805,8 +792,8 @@ fun VlessSettingsScreen(
                 }
                 SettingsInsetDivider()
                 SettingsSwitchRow(
-                    symbol = MiuixIcons.Symbol.GlobalVpn,
-                    badgeColor = colors.connectedEmerald,
+                    iconRes = R.drawable.ic_ms_cell_tower,
+                    badgeColor = colors.onSurfaceVariant,
                     title = "Mobile Data Only",
                     subtitle = "Pause on Wi-Fi · still runs over cellular with VPN on",
                     checked = kaCfg.cellularOnly,
@@ -817,7 +804,7 @@ fun VlessSettingsScreen(
                 )
                 SettingsInsetDivider()
                 SettingsSwitchRow(
-                    symbol = MiuixIcons.Symbol.Sleep,
+                    iconRes = R.drawable.ic_ms_bedtime,
                     badgeColor = colors.onSurfaceVariant,
                     title = "Screen-Off Low-Power Backoff",
                     subtitle = "At least 5 min between pulses when display is off",
@@ -829,7 +816,7 @@ fun VlessSettingsScreen(
                 )
                 SettingsInsetDivider()
                 SettingsSwitchRow(
-                    symbol = MiuixIcons.Symbol.Power,
+                    iconRes = R.drawable.ic_ms_signal_cellular_off,
                     badgeColor = colors.errorRed,
                     title = "Auto-Stop on Mobile Data Off",
                     subtitle = "Stop keep-alive when mobile data disconnects",
@@ -841,7 +828,7 @@ fun VlessSettingsScreen(
                 )
                 SettingsInsetDivider()
                 SettingsSwitchRow(
-                    symbol = MiuixIcons.Symbol.Activity,
+                    iconRes = R.drawable.ic_ms_signal_cellular_alt,
                     badgeColor = colors.connectedEmerald,
                     title = "Auto-Start on Mobile Data On",
                     subtitle = "Start keep-alive when mobile data connects",
@@ -867,8 +854,8 @@ fun VlessSettingsScreen(
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
                 SettingsSwitchRow(
-                    symbol = MiuixIcons.Symbol.Power,
-                    badgeColor = colors.connectedEmerald,
+                    iconRes = R.drawable.ic_ms_restart_alt,
+                    badgeColor = colors.onSurfaceVariant,
                     title = "Root Boot Auto-Start",
                     subtitle = "Install boot script for Root mode startup",
                     checked = appState.enableRootBootScript,
@@ -902,7 +889,7 @@ fun VlessSettingsScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    IconBadge(symbol = MiuixIcons.Symbol.Refresh, tint = colors.rootBlue)
+                    IconBadge(iconRes = R.drawable.ic_ms_sync, tint = colors.onSurfaceVariant)
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
                             text = "Sync Quick Settings Tile",
@@ -916,7 +903,7 @@ fun VlessSettingsScreen(
                         )
                     }
                     Icon(
-                        painter = rememberSymbolPainter(MiuixIcons.Symbol.ChevronForward),
+                        painter = painterResource(R.drawable.ic_ms_chevron_right),
                         contentDescription = null,
                         tint = colors.outline,
                         modifier = Modifier.size(14.dp),
@@ -924,7 +911,7 @@ fun VlessSettingsScreen(
                 }
                 SettingsInsetDivider()
                 SettingsSwitchRow(
-                    symbol = MiuixIcons.Symbol.AuthenticityCheck,
+                    iconRes = R.drawable.ic_ms_gpp_maybe,
                     badgeColor = colors.errorRed,
                     title = "Root Kill Switch",
                     subtitle = "ROOT-only iptables chain (ASTERISK_KS) blocks cellular leaks",
@@ -944,7 +931,7 @@ fun VlessSettingsScreen(
                 )
                 SettingsInsetDivider()
                 SettingsSwitchRow(
-                    symbol = MiuixIcons.Symbol.ConnectionSpeed,
+                    iconRes = R.drawable.ic_ms_bolt,
                     badgeColor = colors.latencyAmber,
                     title = "Auto-Failover & Smart Node",
                     subtitle = "Pick fastest working node on Test All or connect failure",
@@ -971,7 +958,7 @@ fun VlessSettingsScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    IconBadge(symbol = MiuixIcons.Symbol.GlobalVpn, tint = colors.onSurfaceVariant)
+                    IconBadge(iconRes = R.drawable.ic_ms_sim_card, tint = colors.onSurfaceVariant)
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
                             text = "Dual-SIM Cellular Interface",
@@ -987,7 +974,7 @@ fun VlessSettingsScreen(
                         )
                     }
                     Icon(
-                        painter = rememberSymbolPainter(MiuixIcons.Symbol.ChevronForward),
+                        painter = painterResource(R.drawable.ic_ms_chevron_right),
                         contentDescription = null,
                         tint = colors.outline,
                         modifier = Modifier.size(14.dp),
@@ -1009,8 +996,8 @@ fun VlessSettingsScreen(
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
                 SettingsSwitchRow(
-                    symbol = MiuixIcons.Symbol.Activity,
-                    badgeColor = colors.rootBlue,
+                    iconRes = R.drawable.ic_ms_hub,
+                    badgeColor = colors.onSurfaceVariant,
                     title = "Enable Auto-Profiles",
                     subtitle = "Event-driven Wi-Fi / Mobile switch (zero polling)",
                     checked = appState.enableNetworkAutoProfile,
@@ -1021,7 +1008,7 @@ fun VlessSettingsScreen(
                 )
                 SettingsInsetDivider()
                 SettingsSwitchRow(
-                    symbol = MiuixIcons.Symbol.Sleep,
+                    iconRes = R.drawable.ic_ms_wifi_lock,
                     badgeColor = colors.onSurfaceVariant,
                     title = "Pause on Wi-Fi / Resume on Mobile",
                     subtitle = "Disconnect on trusted Wi-Fi and reconnect on cellular",
@@ -1115,7 +1102,7 @@ fun VlessSettingsScreen(
             modifier = Modifier.fillMaxWidth(),
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
-                DiagnosticNavRow(MiuixIcons.Symbol.ConvertFile, colors.connectedEmerald, "Export Backup (JSON)") {
+                DiagnosticNavRow(R.drawable.ic_ms_backup, colors.onSurfaceVariant, "Export Backup (JSON)") {
                     if (!backupRestoreBusy) {
                         val current = appState
                         backupRestoreBusy = true
@@ -1135,7 +1122,7 @@ fun VlessSettingsScreen(
                     }
                 }
                 SettingsInsetDivider()
-                DiagnosticNavRow(MiuixIcons.Symbol.Replace, colors.rootBlue, "Restore Backup (JSON)") {
+                DiagnosticNavRow(R.drawable.ic_ms_restore, colors.onSurfaceVariant, "Restore Backup (JSON)") {
                     if (!backupRestoreBusy) {
                         backupRestoreBusy = true
                         scope.launch {
@@ -1170,19 +1157,19 @@ fun VlessSettingsScreen(
                 .m3StaggerEnter(5, batterySaverEnabled),
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
-                DiagnosticNavRow(MiuixIcons.Symbol.Stopwatch, colors.rootBlue, "Core & Engine Logs") {
+                DiagnosticNavRow(R.drawable.ic_ms_terminal, colors.onSurfaceVariant, "Core & Engine Logs") {
                     navigator.push(Route.CoreLogs)
                 }
                 SettingsInsetDivider()
-                DiagnosticNavRow(MiuixIcons.Symbol.Share, colors.connectedEmerald, "Subscriptions & Groups") {
+                DiagnosticNavRow(R.drawable.ic_ms_share, colors.onSurfaceVariant, "Subscriptions & Groups") {
                     navigator.push(Route.SubscriptionGroupList)
                 }
                 SettingsInsetDivider()
-                DiagnosticNavRow(MiuixIcons.Symbol.GlobalVpn, colors.latencyAmber, "GeoIP & Rule Resources") {
+                DiagnosticNavRow(R.drawable.ic_ms_public, colors.onSurfaceVariant, "GeoIP & Rule Resources") {
                     navigator.push(Route.ResourceManagement)
                 }
                 SettingsInsetDivider()
-                DiagnosticNavRow(MiuixIcons.Symbol.Info, colors.onSurfaceVariant, "About AsteriskNG") {
+                DiagnosticNavRow(R.drawable.ic_ms_info, colors.onSurfaceVariant, "About AsteriskNG") {
                     navigator.push(Route.About)
                 }
             }
@@ -1260,7 +1247,7 @@ fun VlessSettingsScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Icon(
-                        painter = rememberSymbolPainter(MiuixIcons.Symbol.Search),
+                        painter = painterResource(R.drawable.ic_ms_search),
                         contentDescription = null,
                         tint = colors.onSurfaceVariant,
                         modifier = Modifier.size(16.dp),
@@ -1432,7 +1419,7 @@ fun VlessSettingsScreen(
                         )
                         if (selected) {
                             Icon(
-                                painter = rememberSymbolPainter(MiuixIcons.Symbol.Ok),
+                                painter = painterResource(R.drawable.ic_ms_check_bold),
                                 contentDescription = "Selected",
                                 tint = colors.connectedEmerald,
                                 modifier = Modifier.size(16.dp),
@@ -1513,28 +1500,22 @@ private fun SettingsInsetDivider() {
 
 @Composable
 private fun IconBadge(
-    symbol: VariableSymbol,
+    @DrawableRes iconRes: Int,
     tint: Color,
 ) {
-    Box(
-        modifier = Modifier
-            .size(28.dp)
-            .clip(RoundedCornerShape(8.dp))
-            .background(tint.copy(alpha = 0.15f)),
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(
-            painter = rememberSymbolPainter(symbol),
-            contentDescription = null,
-            tint = tint,
-            modifier = Modifier.size(15.dp),
-        )
-    }
+    M3IconBadge(
+        iconRes = iconRes,
+        tint = tint,
+        containerColor = tint.copy(alpha = 0.16f),
+        size = 36.dp,
+        iconSize = 19.dp,
+        cornerRadius = 10.dp,
+    )
 }
 
 @Composable
 private fun RootEngineRow(
-    symbol: VariableSymbol,
+    @DrawableRes iconRes: Int,
     badgeColor: Color,
     title: String,
     subtitle: String,
@@ -1550,7 +1531,7 @@ private fun RootEngineRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        IconBadge(symbol = symbol, tint = badgeColor)
+        IconBadge(iconRes = iconRes, tint = badgeColor)
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
                 text = title,
@@ -1565,7 +1546,7 @@ private fun RootEngineRow(
         }
         if (selected) {
             Icon(
-                painter = rememberSymbolPainter(MiuixIcons.Symbol.Ok),
+                painter = painterResource(R.drawable.ic_ms_check_bold),
                 contentDescription = "Selected",
                 tint = colors.connectedEmerald,
                 modifier = Modifier.size(17.dp),
@@ -1576,7 +1557,7 @@ private fun RootEngineRow(
 
 @Composable
 private fun SettingsSwitchRow(
-    symbol: VariableSymbol,
+    @DrawableRes iconRes: Int,
     badgeColor: Color,
     title: String,
     subtitle: String,
@@ -1592,7 +1573,7 @@ private fun SettingsSwitchRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        IconBadge(symbol = symbol, tint = badgeColor)
+        IconBadge(iconRes = iconRes, tint = badgeColor)
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
                 text = title,
@@ -1614,7 +1595,7 @@ private fun SettingsSwitchRow(
 
 @Composable
 private fun DiagnosticNavRow(
-    symbol: VariableSymbol,
+    @DrawableRes iconRes: Int,
     badgeColor: Color,
     title: String,
     onClick: () -> Unit,
@@ -1628,7 +1609,7 @@ private fun DiagnosticNavRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        IconBadge(symbol = symbol, tint = badgeColor)
+        IconBadge(iconRes = iconRes, tint = badgeColor)
         Text(
             text = title,
             style = MaterialTheme.typography.titleMedium.copy(fontSize = 14.5.sp),
@@ -1636,7 +1617,7 @@ private fun DiagnosticNavRow(
             modifier = Modifier.weight(1f),
         )
         Icon(
-            painter = rememberSymbolPainter(MiuixIcons.Symbol.ChevronForward),
+            painter = painterResource(R.drawable.ic_ms_chevron_right),
             contentDescription = null,
             tint = colors.outline,
             modifier = Modifier.size(14.dp),

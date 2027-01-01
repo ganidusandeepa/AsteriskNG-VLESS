@@ -79,14 +79,8 @@ import engine.keepalive.formatKeepAliveBytes
 import engine.keepalive.formatKeepAliveSpeed
 import engine.keepalive.normalizeKeepAliveTargetInput
 import kotlinx.coroutines.launch
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.symbol.Activity
-import top.yukonga.miuix.kmp.icon.symbol.ConnectionSpeed
-import top.yukonga.miuix.kmp.icon.symbol.GlobalVpn
-import top.yukonga.miuix.kmp.icon.symbol.Power
-import top.yukonga.miuix.kmp.icon.symbol.Sleep
-import top.yukonga.miuix.kmp.symbol.VariableSymbol
-import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
+import androidx.annotation.DrawableRes
+import androidx.compose.ui.res.painterResource
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -131,10 +125,34 @@ fun KeepAliveConfigSheet(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(colors.surfaceContainerHigh)
+                        .border(1.dp, colors.outlineVariant.copy(alpha = 0.45f), CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(22.dp)
+                            .clip(CircleShape)
+                            .background(colors.connectedEmerald.copy(alpha = if (config.enabled) 0.18f else 0.08f)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(9.dp)
+                                .clip(CircleShape)
+                                .background(if (config.enabled) colors.connectedEmerald else colors.outline),
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
                         text = "Mobile Keep-Alive",
-                        style = MaterialTheme.typography.titleLarge.copy(fontSize = 20.sp),
+                        style = MaterialTheme.typography.headlineSmall.copy(fontSize = 20.sp),
                         color = colors.onSurface,
                     )
                     Text(
@@ -296,7 +314,7 @@ fun KeepAliveConfigSheet(
                                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
                                 Icon(
-                                    painter = rememberSymbolPainter(MiuixIcons.Symbol.ConnectionSpeed),
+                                    painter = painterResource(R.drawable.ic_ms_speed),
                                     contentDescription = null,
                                     tint = colors.onConnectedEmerald,
                                     modifier = Modifier.size(13.dp),
@@ -672,7 +690,7 @@ fun KeepAliveConfigSheet(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    KeepAliveRuleBadge(MiuixIcons.Symbol.GlobalVpn, colors.onSurfaceVariant)
+                    KeepAliveRuleBadge(R.drawable.ic_ms_cell_tower, colors.onSurfaceVariant)
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
                             text = "Mobile Data Only",
@@ -707,7 +725,7 @@ fun KeepAliveConfigSheet(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    KeepAliveRuleBadge(MiuixIcons.Symbol.Sleep, colors.onSurfaceVariant)
+                    KeepAliveRuleBadge(R.drawable.ic_ms_bedtime, colors.onSurfaceVariant)
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
                             text = "Screen-Off Low-Power Backoff",
@@ -742,7 +760,7 @@ fun KeepAliveConfigSheet(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    KeepAliveRuleBadge(MiuixIcons.Symbol.Power, colors.errorRed)
+                    KeepAliveRuleBadge(R.drawable.ic_ms_signal_cellular_off, colors.errorRed)
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
                             text = "Auto-Stop on Mobile Data Off",
@@ -777,7 +795,7 @@ fun KeepAliveConfigSheet(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    KeepAliveRuleBadge(MiuixIcons.Symbol.Activity, colors.connectedEmerald)
+                    KeepAliveRuleBadge(R.drawable.ic_ms_signal_cellular_alt, colors.connectedEmerald)
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
                             text = "Auto-Start on Mobile Data On",
@@ -909,22 +927,16 @@ private fun KeepAliveStabilityBars(
 
 @Composable
 private fun KeepAliveRuleBadge(
-    symbol: VariableSymbol,
+    @DrawableRes iconRes: Int,
     tint: Color,
 ) {
-    Box(
-        modifier = Modifier
-            .size(30.dp)
-            .clip(RoundedCornerShape(9.dp))
-            .background(tint.copy(alpha = 0.14f)),
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(
-            painter = rememberSymbolPainter(symbol),
-            contentDescription = null,
-            tint = tint,
-            modifier = Modifier.size(15.dp),
-        )
-    }
+    M3IconBadge(
+        iconRes = iconRes,
+        tint = tint,
+        containerColor = tint.copy(alpha = 0.16f),
+        size = 36.dp,
+        iconSize = 19.dp,
+        cornerRadius = 10.dp,
+    )
 }
 

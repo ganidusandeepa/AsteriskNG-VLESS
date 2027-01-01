@@ -3,13 +3,15 @@
 
 package features.vless.ui
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -22,6 +24,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.BasicTextField
@@ -38,6 +41,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.SheetValue
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberBottomSheetState
@@ -59,11 +63,15 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.annotation.DrawableRes
+import android.content.Intent
 import app.LocalAppServices
 import app.LocalAppStateStore
 import app.LocalNavigator
@@ -85,27 +93,11 @@ import features.proxy.server.usecase.CertificateCheck
 import features.proxy.server.usecase.TlsCertFingerprintFetcher
 import features.proxy.server.usecase.TlsCertFingerprintInfo
 import features.proxy.server.usecase.compareWithSaved
-import android.content.Intent
-import androidx.compose.foundation.Image
-import androidx.compose.ui.platform.LocalContext
 import features.vless.AutoFailoverHelper
 import features.vless.VlessNodeSummary
 import features.vless.parseAndValidateVlessUri
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.blur.Backdrop
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.symbol.ConnectionSpeed
-import top.yukonga.miuix.kmp.icon.symbol.Copy
-import top.yukonga.miuix.kmp.icon.symbol.Delete
-import top.yukonga.miuix.kmp.icon.symbol.Edit
-import top.yukonga.miuix.kmp.icon.symbol.Ok
-import top.yukonga.miuix.kmp.icon.symbol.Paste
-import top.yukonga.miuix.kmp.icon.symbol.Scan
-import top.yukonga.miuix.kmp.icon.symbol.Search
-import top.yukonga.miuix.kmp.icon.symbol.SearchBoxClear
-import top.yukonga.miuix.kmp.icon.symbol.Share
-import top.yukonga.miuix.kmp.symbol.VariableSymbol
-import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import ui.clipboard.getPlainText
 import ui.clipboard.setPlainText
 import utils.generateQrCodeImageBitmap
@@ -173,98 +165,149 @@ fun VlessNodesScreen(
     LazyColumn(
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(
-            top = contentPadding.calculateTopPadding() + 12.dp,
-            start = 20.dp,
-            end = 20.dp,
-            bottom = contentPadding.calculateBottomPadding() + 108.dp,
+            top = contentPadding.calculateTopPadding() + 14.dp,
+            start = 16.dp,
+            end = 16.dp,
+            bottom = contentPadding.calculateBottomPadding() + 104.dp,
         ),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item(key = "nodes-header") {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                val runTestAll: () -> Unit = {
+                    scope.launch {
+                        isTestingAll = true
+                        try {
+                            for (node in filteredServers) {
+                                val res = controller.testLatency(
+                                    serverId = node.id,
+                                    mode = ProxyServerLatencyTestMode.RealConnection,
+                                )
+                                latencyResults[node.id] = res
+                            }
+                            if (appState.enableAutoFailover) {
+                                val bestId = AutoFailoverHelper.pickBestNodeId(latencyResults.toMap())
+                                if (bestId != null) {
+                                    val bestNode = filteredServers.firstOrNull { it.id == bestId }
+                                    if (bestNode != null) {
+                                        controller.selectServer(bestId, services.requestVpnPermission)
+                                        services.tipNotifier.show("Auto-selected fastest: ${bestNode.remarks}")
+                                    }
+                                }
+                            }
+                        } catch (e: kotlinx.coroutines.CancellationException) {
+                            throw e
+                        } catch (t: Throwable) {
+                            services.tipNotifier.show(t.message ?: "Latency test failed")
+                        } finally {
+                            isTestingAll = false
+                        }
+                    }
+                }
+
+                // Stitch Nodes Header: Title + subtitle left, "Test All" + "+ Import" pills right
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    Text(
-                        text = "Nodes",
-                        style = MaterialTheme.typography.titleLarge,
-                        color = colors.onSurface,
-                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                        Text(
+                            text = "Nodes",
+                            style = MaterialTheme.typography.displaySmall,
+                            color = colors.onSurface,
+                        )
+                        Text(
+                            text = "${filteredServers.size} VLESS profile${if (filteredServers.size == 1) "" else "s"} · Auto-Failover ${if (appState.enableAutoFailover) "ON" else "OFF"}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.onSurfaceVariant,
+                        )
+                    }
 
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        LiquidGlassSurface(
-                            shape = RoundedCornerShape(50),
-                            backdrop = backdrop,
-                            blurRadius = 18.dp,
-                            containerColor = colors.surfaceContainer,
-                            glassAlpha = 0.78f,
-                            batterySaverEnabled = batterySaverEnabled,
+                        Surface(
+                            shape = CircleShape,
+                            color = colors.surfaceContainerHighest,
+                            border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.45f)),
+                            onClick = { if (!isTestingAll && filteredServers.isNotEmpty()) runTestAll() },
                         ) {
-                            Text(
-                                text = "${filteredServers.size} Profile${if (filteredServers.size == 1) "" else "s"}",
-                                style = VlessMonoStyle.copy(fontSize = 11.sp, fontWeight = FontWeight.SemiBold),
-                                color = colors.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
-                            )
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            ) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_ms_speed),
+                                    contentDescription = null,
+                                    tint = if (isTestingAll) colors.latencyAmber else colors.onSurface,
+                                    modifier = Modifier.size(15.dp),
+                                )
+                                Text(
+                                    text = if (isTestingAll) "Testing…" else "Test All",
+                                    style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.sp),
+                                    color = colors.onSurface,
+                                )
+                            }
                         }
 
-                        LiquidGlassSurface(
-                            shape = RoundedCornerShape(50),
-                            backdrop = backdrop,
-                            blurRadius = 18.dp,
-                            containerColor = colors.connectedEmerald,
-                            glassAlpha = 1f,
-                            borderColor = Color.Transparent,
-                            batterySaverEnabled = batterySaverEnabled,
-                            modifier = Modifier.tactileClickable {
+                        Surface(
+                            shape = CircleShape,
+                            color = colors.connectedEmerald,
+                            onClick = {
                                 importUriDraft = ""
                                 showImportSheet = true
                             },
                         ) {
-                            Text(
-                                text = "+ Import",
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                color = colors.onConnectedEmerald,
-                                modifier = Modifier.padding(horizontal = 13.dp, vertical = 6.dp),
-                            )
+                            Row(
+                                modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_ms_add),
+                                    contentDescription = null,
+                                    tint = colors.onConnectedEmerald,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Text(
+                                    text = "Import",
+                                    style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.sp, fontWeight = FontWeight.Bold),
+                                    color = colors.onConnectedEmerald,
+                                )
+                            }
                         }
                     }
                 }
 
-                // Search Pill
-                LiquidGlassSurface(
-                    shape = RoundedCornerShape(14.dp),
-                    backdrop = backdrop,
-                    blurRadius = 18.dp,
+                // Stitch Search Pill
+                M3TonalCard(
+                    shape = CircleShape,
                     containerColor = colors.surfaceContainer,
-                    glassAlpha = 0.78f,
-                    batterySaverEnabled = batterySaverEnabled,
+                    borderColor = colors.outlineVariant.copy(alpha = 0.45f),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 11.dp),
+                            .padding(horizontal = 16.dp, vertical = 11.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(9.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         Icon(
-                            painter = rememberSymbolPainter(MiuixIcons.Symbol.Search),
+                            painter = painterResource(R.drawable.ic_ms_search),
                             contentDescription = null,
-                            tint = colors.outline,
-                            modifier = Modifier.size(16.dp),
+                            tint = colors.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp),
                         )
                         Box(modifier = Modifier.weight(1f)) {
                             if (searchQuery.isEmpty()) {
                                 Text(
-                                    text = "Search remarks, host, SNI...",
+                                    text = "Search nodes, host or remark...",
                                     style = MaterialTheme.typography.bodyMedium,
-                                    color = colors.outline,
+                                    color = colors.onSurfaceVariant,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
@@ -279,24 +322,24 @@ fun VlessNodesScreen(
                         }
                         if (searchQuery.isNotEmpty()) {
                             Icon(
-                                painter = rememberSymbolPainter(MiuixIcons.Symbol.SearchBoxClear),
+                                painter = painterResource(R.drawable.ic_ms_close),
                                 contentDescription = "Clear search",
                                 tint = colors.onSurfaceVariant,
                                 modifier = Modifier
-                                    .size(16.dp)
+                                    .size(18.dp)
                                     .clickable { searchState.clearText() },
                             )
                         }
                     }
                 }
 
-                // 3-Button Utility Strip with Tactile Detents
+                // Quick Paste / Scan row kept super compact so no functionality is lost
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     NodesActionTile(
-                        symbol = MiuixIcons.Symbol.Paste,
+                        iconRes = R.drawable.ic_ms_content_paste,
                         label = "Paste URI",
                         accentColor = colors.connectedEmerald,
                         backdrop = backdrop,
@@ -329,11 +372,10 @@ fun VlessNodesScreen(
                         },
                         modifier = Modifier.weight(1f),
                     )
-
                     NodesActionTile(
-                        symbol = MiuixIcons.Symbol.Scan,
+                        iconRes = R.drawable.ic_ms_qr_code_scanner,
                         label = "Scan QR",
-                        accentColor = colors.rootBlue,
+                        accentColor = colors.secondary,
                         backdrop = backdrop,
                         batterySaverEnabled = batterySaverEnabled,
                         onClick = {
@@ -359,47 +401,54 @@ fun VlessNodesScreen(
                         },
                         modifier = Modifier.weight(1f),
                     )
+                }
 
-                    NodesActionTile(
-                        symbol = MiuixIcons.Symbol.ConnectionSpeed,
-                        label = if (isTestingAll) "Testing..." else "Test All",
-                        accentColor = colors.latencyAmber,
-                        backdrop = backdrop,
-                        batterySaverEnabled = batterySaverEnabled,
-                        enabled = !isTestingAll && filteredServers.isNotEmpty(),
-                        isLoading = isTestingAll,
+                // Stitch section eyebrow + "Smart Select Fastest" pill
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = "SAVED VLESS NODES",
+                        style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.55.sp),
+                        color = colors.onSurfaceVariant,
+                    )
+                    Surface(
+                        shape = CircleShape,
+                        color = colors.primaryContainer.copy(alpha = 0.55f),
+                        border = BorderStroke(0.8.dp, colors.connectedEmerald.copy(alpha = 0.35f)),
                         onClick = {
-                            scope.launch {
-                                isTestingAll = true
-                                try {
-                                    for (node in filteredServers) {
-                                        val res = controller.testLatency(
-                                            serverId = node.id,
-                                            mode = ProxyServerLatencyTestMode.RealConnection,
-                                        )
-                                        latencyResults[node.id] = res
-                                    }
-                                    if (appState.enableAutoFailover) {
-                                        val bestId = AutoFailoverHelper.pickBestNodeId(latencyResults.toMap())
-                                        if (bestId != null) {
-                                            val bestNode = filteredServers.firstOrNull { it.id == bestId }
-                                            if (bestNode != null) {
-                                                controller.selectServer(bestId, services.requestVpnPermission)
-                                                services.tipNotifier.show("Auto-selected fastest: ${bestNode.remarks}")
-                                            }
-                                        }
-                                    }
-                                } catch (e: kotlinx.coroutines.CancellationException) {
-                                    throw e
-                                } catch (t: Throwable) {
-                                    services.tipNotifier.show(t.message ?: "Latency test failed")
-                                } finally {
-                                    isTestingAll = false
+                            val bestId = AutoFailoverHelper.pickBestNodeId(latencyResults.toMap())
+                            if (bestId != null) {
+                                scope.launch {
+                                    controller.selectServer(bestId, services.requestVpnPermission)
+                                    val name = filteredServers.firstOrNull { it.id == bestId }?.remarks ?: "fastest"
+                                    services.tipNotifier.show("Selected fastest: $name")
                                 }
+                            } else if (!isTestingAll && filteredServers.isNotEmpty()) {
+                                runTestAll()
                             }
                         },
-                        modifier = Modifier.weight(1f),
-                    )
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_ms_auto_awesome),
+                                contentDescription = null,
+                                tint = colors.onPrimaryContainer,
+                                modifier = Modifier.size(13.dp),
+                            )
+                            Text(
+                                text = "Smart Select Fastest",
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
+                                color = colors.onPrimaryContainer,
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -947,7 +996,7 @@ fun VlessNodesScreen(
 
 @Composable
 private fun NodesActionTile(
-    symbol: VariableSymbol,
+    @DrawableRes iconRes: Int,
     label: String,
     accentColor: Color,
     backdrop: Backdrop?,
@@ -958,19 +1007,17 @@ private fun NodesActionTile(
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalVlessColors.current
-    LiquidGlassSurface(
-        shape = RoundedCornerShape(14.dp),
-        backdrop = backdrop,
-        blurRadius = 18.dp,
+    M3TonalCard(
+        shape = CircleShape,
         containerColor = colors.surfaceContainer,
-        glassAlpha = 0.88f,
-        batterySaverEnabled = batterySaverEnabled,
-        modifier = modifier.tactileClickable(enabled = enabled, onClick = onClick),
+        borderColor = colors.outlineVariant.copy(alpha = 0.42f),
+        onClick = if (enabled) onClick else null,
+        modifier = modifier,
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(vertical = 10.dp, horizontal = 8.dp),
+                .padding(vertical = 9.dp, horizontal = 12.dp),
             horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -987,28 +1034,28 @@ private fun NodesActionTile(
                     LottieAnimation(
                         composition = scanComp,
                         progress = { scanProgress },
-                        modifier = Modifier.size(18.dp),
+                        modifier = Modifier.size(16.dp),
                     )
                 } else {
                     Icon(
-                        painter = rememberSymbolPainter(symbol),
+                        painter = painterResource(iconRes),
                         contentDescription = label,
                         tint = accentColor,
-                        modifier = Modifier.size(15.dp),
+                        modifier = Modifier.size(16.dp),
                     )
                 }
             } else {
                 Icon(
-                    painter = rememberSymbolPainter(symbol),
+                    painter = painterResource(iconRes),
                     contentDescription = label,
                     tint = if (enabled) accentColor else colors.outline,
-                    modifier = Modifier.size(15.dp),
+                    modifier = Modifier.size(16.dp),
                 )
             }
             Spacer(modifier = Modifier.width(6.dp))
             Text(
                 text = label,
-                style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.5.sp),
+                style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.sp),
                 color = if (enabled) colors.onSurface else colors.outline,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -1028,205 +1075,169 @@ private fun VlessGroupedNodeRow(
     onDelete: () -> Unit,
 ) {
     val colors = LocalVlessColors.current
-    Row(
+    val signalBars = when (latencyResult) {
+        is ProxyServerLatencyTestResult.Success -> when {
+            latencyResult.elapsedMillis < 80 -> 4
+            latencyResult.elapsedMillis < 150 -> 3
+            latencyResult.elapsedMillis < 300 -> 2
+            else -> 1
+        }
+        is ProxyServerLatencyTestResult.Failed,
+        is ProxyServerLatencyTestResult.Unsupported -> 0
+        null -> if (isSelected) 3 else 2
+    }
+
+    Column(
         modifier = Modifier
             .fillMaxWidth()
             .background(
-                if (isSelected) colors.onSurface.copy(alpha = 0.06f) else Color.Transparent,
+                if (isSelected) colors.primaryContainer.copy(alpha = 0.22f) else Color.Transparent,
             )
             .clickable(onClick = onSelect)
-            .padding(horizontal = 16.dp, vertical = 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
+            .padding(horizontal = 14.dp, vertical = 13.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(5.dp),
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(11.dp),
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            NodeSignalBars(activeBars = signalBars)
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                ) {
+                    Text(
+                        text = node.remarks,
+                        style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.sp),
+                        color = colors.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    if (isSelected) {
+                        M3StatusPill(
+                            text = "ACTIVE",
+                            containerColor = colors.primaryContainer.copy(alpha = 0.78f),
+                            contentColor = colors.onPrimaryContainer,
+                            borderColor = colors.connectedEmerald.copy(alpha = 0.35f),
+                        )
+                    }
+                }
                 Text(
-                    text = node.remarks,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = colors.onSurface,
+                    text = "${node.host}:${node.port}",
+                    style = VlessMonoSmallStyle.copy(fontSize = 11.5.sp),
+                    color = colors.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false),
                 )
-                if (isSelected) {
-                    Icon(
-                        painter = rememberSymbolPainter(MiuixIcons.Symbol.Ok),
-                        contentDescription = "Selected",
-                        tint = colors.connectedEmerald,
-                        modifier = Modifier.size(15.dp),
-                    )
-                }
             }
 
-            Text(
-                text = "${node.host}:${node.port}",
-                style = VlessMonoStyle.copy(fontSize = 12.sp),
-                color = colors.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (node.security.isNotBlank()) {
-                    NodeChip(
-                        text = node.security.uppercase(),
-                        color = if (node.security.equals("reality", ignoreCase = true)) {
-                            colors.connectedEmerald
-                        } else {
-                            colors.rootBlue
-                        },
-                    )
-                }
-                NodeChip(text = node.transport.uppercase(), color = colors.onSurfaceVariant)
-                if (node.flow.isNotBlank()) {
-                    NodeChip(
-                        text = if (node.flow.contains("vision", ignoreCase = true)) "Vision" else node.flow,
-                        color = colors.rootBlue,
-                    )
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.width(10.dp))
-
-        Column(
-            horizontalAlignment = Alignment.End,
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
             when (latencyResult) {
                 is ProxyServerLatencyTestResult.Success -> {
-                    val badgeColor = if (latencyResult.elapsedMillis < 100) {
-                        colors.connectedEmerald
-                    } else {
-                        colors.latencyAmber
-                    }
-                    val signalBars = when {
-                        latencyResult.elapsedMillis < 60 -> 4
-                        latencyResult.elapsedMillis < 150 -> 3
-                        latencyResult.elapsedMillis < 300 -> 2
-                        else -> 1
-                    }
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        NodeSignalBars(activeBars = signalBars)
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(badgeColor.copy(alpha = 0.14f))
-                                .padding(horizontal = 8.dp, vertical = 3.dp),
-                        ) {
-                            RollingTickerText(
-                                text = "${latencyResult.elapsedMillis} ms",
-                                style = VlessMonoStyle.copy(fontSize = 11.sp, fontWeight = FontWeight.SemiBold),
-                                color = badgeColor,
-                            )
-                        }
-                    }
+                    val isFast = latencyResult.elapsedMillis < 120
+                    M3StatusPill(
+                        text = "${latencyResult.elapsedMillis} ms",
+                        containerColor = if (isFast) colors.primaryContainer.copy(alpha = 0.75f) else colors.tertiaryContainer.copy(alpha = 0.75f),
+                        contentColor = if (isFast) colors.onPrimaryContainer else colors.latencyAmber,
+                        mono = true,
+                    )
                 }
                 is ProxyServerLatencyTestResult.Failed,
                 is ProxyServerLatencyTestResult.Unsupported -> {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        NodeSignalBars(activeBars = 0)
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(colors.errorRed.copy(alpha = 0.14f))
-                                .padding(horizontal = 8.dp, vertical = 3.dp),
-                        ) {
-                            Text(
-                                text = "Failed",
-                                style = VlessMonoStyle.copy(fontSize = 11.sp, fontWeight = FontWeight.SemiBold),
-                                color = colors.errorRed,
-                            )
-                        }
-                    }
+                    M3StatusPill(
+                        text = "Failed",
+                        containerColor = colors.errorContainer,
+                        contentColor = colors.onErrorContainer,
+                        mono = true,
+                    )
                 }
-                null -> Box(modifier = Modifier.height(20.dp))
+                null -> Unit
+            }
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 29.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Row(
+                modifier = Modifier.weight(1f),
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                val metaText = listOfNotNull(
+                    node.transport.uppercase().takeIf { it.isNotBlank() },
+                    node.security.uppercase().takeIf { it.isNotBlank() },
+                    node.flow.takeIf { it.isNotBlank() }?.let { if (it.contains("vision", true)) "Vision" else it },
+                ).joinToString(" · ")
+                Text(
+                    text = metaText.ifBlank { "VLESS" },
+                    style = VlessMonoSmallStyle.copy(fontSize = 10.5.sp),
+                    color = colors.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
 
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(colors.surfaceContainerHigh)
-                        .clickable(onClick = onEdit)
-                        .padding(horizontal = 8.dp, vertical = 4.5.dp),
+                Surface(
+                    shape = CircleShape,
+                    color = colors.surfaceContainerHighest,
+                    onClick = onEdit,
                 ) {
-                    Icon(
-                        painter = rememberSymbolPainter(MiuixIcons.Symbol.Edit),
-                        contentDescription = "Edit node",
-                        tint = colors.onSurfaceVariant,
-                        modifier = Modifier.size(12.dp),
-                    )
                     Text(
                         text = "Edit",
-                        style = MaterialTheme.typography.labelMedium.copy(fontSize = 10.sp),
-                        color = colors.onSurfaceVariant,
-                    )
-                }
-
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(colors.surfaceContainerHigh)
-                        .clickable(onClick = onShare)
-                        .padding(horizontal = 8.dp, vertical = 4.5.dp),
-                ) {
-                    Icon(
-                        painter = rememberSymbolPainter(MiuixIcons.Symbol.Share),
-                        contentDescription = "Share or QR",
-                        tint = colors.onSurface,
-                        modifier = Modifier.size(12.dp),
-                    )
-                    Text(
-                        text = "QR",
-                        style = MaterialTheme.typography.labelMedium.copy(fontSize = 10.sp),
+                        style = MaterialTheme.typography.labelLarge.copy(fontSize = 11.sp),
                         color = colors.onSurface,
+                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp),
                     )
                 }
-
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(colors.errorRed.copy(alpha = 0.12f))
-                        .border(0.7.dp, colors.errorRed.copy(alpha = 0.40f), RoundedCornerShape(8.dp))
-                        .clickable(onClick = onDelete)
-                        .padding(horizontal = 8.dp, vertical = 4.5.dp),
+                Surface(
+                    shape = CircleShape,
+                    color = colors.surfaceContainerHighest,
+                    onClick = onShare,
                 ) {
-                    Icon(
-                        painter = rememberSymbolPainter(MiuixIcons.Symbol.Delete),
-                        contentDescription = "Delete node",
-                        tint = colors.errorRed,
-                        modifier = Modifier.size(12.dp),
-                    )
                     Text(
-                        text = "Delete",
-                        style = MaterialTheme.typography.labelMedium.copy(fontSize = 10.sp),
-                        color = colors.errorRed,
+                        text = "QR / Share",
+                        style = MaterialTheme.typography.labelLarge.copy(fontSize = 11.sp),
+                        color = colors.onSurface,
+                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp),
                     )
+                }
+                Surface(
+                    shape = CircleShape,
+                    color = colors.errorContainer,
+                    border = BorderStroke(0.7.dp, colors.errorRed.copy(alpha = 0.35f)),
+                    onClick = onDelete,
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_ms_delete),
+                            contentDescription = "Delete node",
+                            tint = colors.onErrorContainer,
+                            modifier = Modifier.size(13.dp),
+                        )
+                        Text(
+                            text = "Delete",
+                            style = MaterialTheme.typography.labelLarge.copy(fontSize = 11.sp),
+                            color = colors.onErrorContainer,
+                        )
+                    }
                 }
             }
         }
