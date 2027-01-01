@@ -52,23 +52,24 @@ internal fun TrustCertificateDialog(
         CertificateCheck.New ->
             "Verify this full SHA-256 fingerprint with your server administrator before trusting it."
     }
+    val colors = LocalVlessColors.current
     val accentColor = when (check) {
-        CertificateCheck.Changed -> Color(0xFFEF4444)
+        CertificateCheck.Changed -> colors.errorRed
         CertificateCheck.AlreadyValid,
-        CertificateCheck.SameAsSaved -> Color(0xFF22C55E)
-        CertificateCheck.New -> Color(0xFFF59E0B)
+        CertificateCheck.SameAsSaved -> colors.connectedEmerald
+        CertificateCheck.New -> colors.latencyAmber
     }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = Color(0xFF0E0E0E),
-        titleContentColor = Color.White,
-        textContentColor = Color(0xFFB4B4B8),
+        containerColor = colors.surfaceContainer,
+        titleContentColor = colors.onSurface,
+        textContentColor = colors.onSurfaceVariant,
         title = {
             Text(
                 text = title,
                 style = MaterialTheme.typography.titleMedium,
-                color = if (check == CertificateCheck.Changed) accentColor else Color.White,
+                color = if (check == CertificateCheck.Changed) accentColor else colors.onSurface,
             )
         },
         text = {
@@ -76,32 +77,32 @@ internal fun TrustCertificateDialog(
                 Text(
                     text = message,
                     style = MaterialTheme.typography.bodySmall,
-                    color = Color(0xFFB4B4B8),
+                    color = colors.onSurfaceVariant,
                 )
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(12.dp))
-                        .background(Color(0xFF161616))
+                        .background(colors.surfaceContainerHigh)
                         .padding(horizontal = 12.dp, vertical = 10.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     Text(
                         text = "${info.host}:${info.port} (SNI ${info.sni})",
                         style = VlessMonoStyle.copy(fontSize = 10.5.sp),
-                        color = Color(0xFF8E8E93),
+                        color = colors.onSurfaceVariant,
                     )
                     Text(
                         text = info.sha256Hex.chunked(2).joinToString(":"),
                         style = VlessMonoStyle.copy(fontSize = 11.sp, fontWeight = FontWeight.Medium),
-                        color = Color.White,
+                        color = colors.onSurface,
                     )
                 }
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("Cancel", color = Color(0xFF8E8E93))
+                Text("Cancel", color = colors.onSurfaceVariant)
             }
         },
         confirmButton = {

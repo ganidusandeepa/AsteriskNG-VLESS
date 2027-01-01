@@ -143,19 +143,12 @@ fun KeepAliveConfigSheet(
                     )
                 }
 
-                Switch(
+                VlessM3Switch(
                     checked = config.enabled,
                     onCheckedChange = { enabled ->
                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         keepAlive.setEnabled(enabled)
                     },
-                    colors = SwitchDefaults.colors(
-                        checkedThumbColor = Color.White,
-                        checkedTrackColor = colors.connectedEmerald,
-                        uncheckedThumbColor = colors.onSurfaceVariant,
-                        uncheckedTrackColor = colors.surfaceContainerHigh,
-                        uncheckedBorderColor = Color.Transparent,
-                    ),
                 )
             }
 
@@ -395,11 +388,11 @@ fun KeepAliveConfigSheet(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(14.dp))
                                 .background(
-                                    if (selected) colors.onSurface else colors.surfaceContainer,
+                                    if (selected) colors.primaryContainer else colors.surfaceContainer,
                                 )
                                 .border(
-                                    0.8.dp,
-                                    if (selected) colors.onSurface else colors.glassBorder,
+                                    if (selected) 1.dp else 0.8.dp,
+                                    if (selected) colors.connectedEmerald else colors.glassBorder,
                                     RoundedCornerShape(14.dp),
                                 )
                                 .tactileClickable {
@@ -419,12 +412,12 @@ fun KeepAliveConfigSheet(
                             Text(
                                 text = preset.label,
                                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                color = if (selected) colors.background else colors.onSurface,
+                                color = if (selected) colors.onPrimaryContainer else colors.onSurface,
                             )
                             Text(
                                 text = preset.subtitle,
                                 style = VlessMonoStyle.copy(fontSize = 10.sp),
-                                color = if (selected) colors.background.copy(alpha = 0.72f) else colors.onSurfaceVariant,
+                                color = if (selected) colors.onPrimaryContainer.copy(alpha = 0.8f) else colors.onSurfaceVariant,
                             )
                         }
                     }
@@ -665,16 +658,9 @@ fun KeepAliveConfigSheet(
                             color = colors.onSurfaceVariant,
                         )
                     }
-                    Switch(
+                    VlessM3Switch(
                         checked = config.cellularOnly,
                         onCheckedChange = { keepAlive.setCellularOnly(it) },
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = Color.White,
-                            checkedTrackColor = colors.connectedEmerald,
-                            uncheckedThumbColor = colors.onSurfaceVariant,
-                            uncheckedTrackColor = colors.surfaceContainerHigh,
-                            uncheckedBorderColor = Color.Transparent,
-                        ),
                     )
                 }
 
@@ -705,16 +691,9 @@ fun KeepAliveConfigSheet(
                             color = colors.onSurfaceVariant,
                         )
                     }
-                    Switch(
+                    VlessM3Switch(
                         checked = config.screenOffBackoff,
                         onCheckedChange = { keepAlive.setScreenOffBackoff(it) },
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = Color.White,
-                            checkedTrackColor = colors.connectedEmerald,
-                            uncheckedThumbColor = colors.onSurfaceVariant,
-                            uncheckedTrackColor = colors.surfaceContainerHigh,
-                            uncheckedBorderColor = Color.Transparent,
-                        ),
                     )
                 }
 
@@ -745,16 +724,9 @@ fun KeepAliveConfigSheet(
                             color = colors.onSurfaceVariant,
                         )
                     }
-                    Switch(
+                    VlessM3Switch(
                         checked = config.autoStopOnMobileDisconnect,
                         onCheckedChange = { keepAlive.setAutoStopOnMobileDisconnect(it) },
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = Color.White,
-                            checkedTrackColor = colors.connectedEmerald,
-                            uncheckedThumbColor = colors.onSurfaceVariant,
-                            uncheckedTrackColor = colors.surfaceContainerHigh,
-                            uncheckedBorderColor = Color.Transparent,
-                        ),
                     )
                 }
 
@@ -785,16 +757,9 @@ fun KeepAliveConfigSheet(
                             color = colors.onSurfaceVariant,
                         )
                     }
-                    Switch(
+                    VlessM3Switch(
                         checked = config.autoStartOnMobileConnect,
                         onCheckedChange = { keepAlive.setAutoStartOnMobileConnect(it) },
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = Color.White,
-                            checkedTrackColor = colors.connectedEmerald,
-                            uncheckedThumbColor = colors.onSurfaceVariant,
-                            uncheckedTrackColor = colors.surfaceContainerHigh,
-                            uncheckedBorderColor = Color.Transparent,
-                        ),
                     )
                 }
             }

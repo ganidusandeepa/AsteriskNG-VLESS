@@ -1567,16 +1567,9 @@ private fun SettingsSwitchRow(
                 color = colors.onSurfaceVariant,
             )
         }
-        Switch(
+        VlessM3Switch(
             checked = checked,
             onCheckedChange = onCheckedChange,
-            colors = SwitchDefaults.colors(
-                checkedThumbColor = Color.White,
-                checkedTrackColor = colors.connectedEmerald,
-                uncheckedThumbColor = colors.onSurfaceVariant,
-                uncheckedTrackColor = colors.surfaceContainerHigh,
-                uncheckedBorderColor = Color.Transparent,
-            ),
         )
     }
 }

@@ -1369,19 +1369,12 @@ fun VlessHomeScreen(
                     )
                 }
 
-                androidx.compose.material3.Switch(
+                VlessM3Switch(
                     checked = kaConfig.enabled,
                     onCheckedChange = { enabled ->
                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         keepAliveController.setEnabled(enabled)
                     },
-                    colors = androidx.compose.material3.SwitchDefaults.colors(
-                        checkedThumbColor = Color.White,
-                        checkedTrackColor = colors.connectedEmerald,
-                        uncheckedThumbColor = colors.onSurfaceVariant,
-                        uncheckedTrackColor = colors.surfaceContainerHigh,
-                        uncheckedBorderColor = Color.Transparent,
-                    ),
                 )
             }
         }
@@ -1421,9 +1414,7 @@ private fun RouteTopologyStrip(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
-            .background(
-                if (colors.isDark) Color(0xFF0A0A0A) else colors.surfaceContainerLow,
-            )
+            .background(colors.surfaceContainerLow)
             .border(
                 width = 0.7.dp,
                 color = colors.hairlineDivider,
@@ -1552,7 +1543,7 @@ private fun EndpointDetailTile(
     Column(
         modifier = modifier
             .clip(RoundedCornerShape(12.dp))
-            .background(if (colors.isDark) Color(0xFF141414) else colors.surfaceContainerHigh.copy(alpha = 0.6f))
+            .background(colors.surfaceContainerHigh)
             .padding(horizontal = 10.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
@@ -1820,9 +1811,23 @@ private fun ThroughputSparkline(
                 lastY = y
             }
 
+            val fillPath = Path().apply {
+                addPath(path)
+                lineTo(lastX, h - padY)
+                lineTo(startOffset, h - padY)
+                close()
+            }
+            drawPath(
+                path = fillPath,
+                brush = Brush.verticalGradient(
+                    colors = listOf(colors.connectedEmerald.copy(alpha = 0.22f), Color.Transparent),
+                    startY = padY,
+                    endY = h - padY,
+                ),
+            )
             drawPath(
                 path = path,
-                color = colors.onSurface,
+                color = colors.connectedEmerald,
                 style = Stroke(
                     width = 1.7.dp.toPx(),
                     cap = StrokeCap.Round,

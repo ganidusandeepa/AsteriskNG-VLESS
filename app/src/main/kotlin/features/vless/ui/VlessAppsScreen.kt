@@ -341,11 +341,11 @@ fun VlessAppsScreen(
             }
         } else {
             val switchColors = SwitchDefaults.colors(
-                checkedThumbColor = Color.White,
+                checkedThumbColor = colors.onConnectedEmerald,
                 checkedTrackColor = colors.connectedEmerald,
-                uncheckedThumbColor = colors.onSurfaceVariant,
+                uncheckedThumbColor = colors.outline,
                 uncheckedTrackColor = colors.surfaceContainerHigh,
-                uncheckedBorderColor = Color.Transparent,
+                uncheckedBorderColor = colors.outlineVariant,
             )
             // Unified Grouped Inset Glass List (virtualized + memoized SwitchColors)
             LazyColumn(
@@ -514,7 +514,7 @@ private fun AppleSegmentedModeControl(
             .fillMaxWidth()
             .height(42.dp)
             .clip(RoundedCornerShape(14.dp))
-            .background(if (colors.isDark) Color(0x10FFFFFF) else colors.surfaceContainerHigh)
+            .background(if (colors.isDark) colors.surfaceContainer else colors.surfaceContainerHigh)
             .border(0.7.dp, colors.glassBorder, RoundedCornerShape(14.dp))
             .padding(3.dp),
     ) {
@@ -534,8 +534,8 @@ private fun AppleSegmentedModeControl(
                 .width(tabWidth)
                 .fillMaxHeight()
                 .clip(RoundedCornerShape(11.dp))
-                .background(if (colors.isDark) Color(0xFF242424) else Color.White)
-                .border(0.7.dp, colors.glassBorder, RoundedCornerShape(11.dp)),
+                .background(colors.secondaryContainer)
+                .border(0.7.dp, colors.outlineVariant.copy(alpha = 0.55f), RoundedCornerShape(11.dp)),
         )
 
         Row(modifier = Modifier.fillMaxSize()) {

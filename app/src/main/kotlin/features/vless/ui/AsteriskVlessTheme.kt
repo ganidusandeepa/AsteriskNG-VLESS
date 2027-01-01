@@ -108,75 +108,106 @@ data class AsteriskVlessColors(
     val glassBorder: Color,
     val specularEdge: Color,
     val hairlineDivider: Color,
+    val primaryContainer: Color = connectedEmerald.copy(alpha = 0.2f),
+    val onPrimaryContainer: Color = connectedEmerald,
+    val secondary: Color = rootBlue,
+    val secondaryContainer: Color = surfaceContainerHigh,
+    val onSecondaryContainer: Color = onSurface,
+    val errorContainer: Color = errorRed.copy(alpha = 0.2f),
+    val onErrorContainer: Color = errorRed,
+    val surfaceContainerHighest: Color = surfaceContainerHigh,
 )
 
 private val FlagshipDarkColors = AsteriskVlessColors(
     isDark = true,
-    connectedEmerald = Color(0xFF22C55E),
-    onConnectedEmerald = Color(0xFF000000),
-    rootBlue = Color(0xFFFFFFFF),
-    onRootBlue = Color(0xFF000000),
-    latencyAmber = Color(0xFFF59E0B),
-    onLatencyAmber = Color(0xFF000000),
-    errorRed = Color(0xFFEF4444),
-    onErrorRed = Color(0xFFFFFFFF),
-    background = Color(0xFF000000),
+    connectedEmerald = Color(0xFFAAD0AB),
+    onConnectedEmerald = Color(0xFF27472C),
+    rootBlue = Color(0xFFB9C8DE),
+    onRootBlue = Color(0xFF334153),
+    latencyAmber = Color(0xFFFFB148),
+    onLatencyAmber = Color(0xFF573500),
+    errorRed = Color(0xFFFF716A),
+    onErrorRed = Color(0xFF490005),
+    background = Color(0xFF0C0E10),
     surfaceContainerLowest = Color(0xFF000000),
-    surfaceContainerLow = Color(0xFF0A0A0A),
-    surfaceContainer = Color(0xFF0F0F0F),
-    surfaceContainerHigh = Color(0xFF1C1C1C),
-    onSurface = Color(0xFFFFFFFF),
-    onSurfaceVariant = Color(0xFF8E8E93),
-    outline = Color(0xFF525252),
-    outlineVariant = Color(0xFF262626),
-    glassBorder = Color(0x1EFFFFFF),
-    specularEdge = Color(0x1AFFFFFF),
-    hairlineDivider = Color(0x14FFFFFF),
+    surfaceContainerLow = Color(0xFF111416),
+    surfaceContainer = Color(0xFF171A1D),
+    surfaceContainerHigh = Color(0xFF1C2023),
+    surfaceContainerHighest = Color(0xFF22262A),
+    onSurface = Color(0xFFE2E6EB),
+    onSurfaceVariant = Color(0xFFA8ABB0),
+    outline = Color(0xFF72767B),
+    outlineVariant = Color(0xFF44484D),
+    glassBorder = Color(0x2872767B),
+    specularEdge = Color(0x16FFFFFF),
+    hairlineDivider = Color(0x2244484D),
+    primaryContainer = Color(0xFF395A3D),
+    onPrimaryContainer = Color(0xFFC7EDC7),
+    secondary = Color(0xFFB9C8DE),
+    secondaryContainer = Color(0xFF2E3C4E),
+    onSecondaryContainer = Color(0xFFB1C0D6),
+    errorContainer = Color(0xFF491216),
+    onErrorContainer = Color(0xFFFFB3AD),
 )
 
 private val FlagshipLightColors = AsteriskVlessColors(
     isDark = false,
-    connectedEmerald = Color(0xFF16A34A),
-    onConnectedEmerald = Color(0xFFFFFFFF),
-    rootBlue = Color(0xFF000000),
-    onRootBlue = Color(0xFFFFFFFF),
-    latencyAmber = Color(0xFFD97706),
-    onLatencyAmber = Color(0xFFFFFFFF),
-    errorRed = Color(0xFFDC2626),
-    onErrorRed = Color(0xFFFFFFFF),
-    background = Color(0xFFFFFFFF),
+    connectedEmerald = Color(0xFF3C6943),
+    onConnectedEmerald = Color(0xFFE9FFE6),
+    rootBlue = Color(0xFF526073),
+    onRootBlue = Color(0xFFF7F9FF),
+    latencyAmber = Color(0xFF865400),
+    onLatencyAmber = Color(0xFFFFF7F3),
+    errorRed = Color(0xFFBA1B24),
+    onErrorRed = Color(0xFFFFF7F6),
+    background = Color(0xFFF9F9FC),
     surfaceContainerLowest = Color(0xFFFFFFFF),
-    surfaceContainerLow = Color(0xFFFAFAFA),
-    surfaceContainer = Color(0xFFF4F4F5),
-    surfaceContainerHigh = Color(0xFFE4E4E7),
-    onSurface = Color(0xFF000000),
-    onSurfaceVariant = Color(0xFF52525B),
-    outline = Color(0xFFA1A1AA),
-    outlineVariant = Color(0xFFD4D4D8),
-    glassBorder = Color(0x1A000000),
+    surfaceContainerLow = Color(0xFFF2F3F7),
+    surfaceContainer = Color(0xFFECEEF2),
+    surfaceContainerHigh = Color(0xFFE6E8ED),
+    surfaceContainerHighest = Color(0xFFDFE3E8),
+    onSurface = Color(0xFF2F3337),
+    onSurfaceVariant = Color(0xFF5B5F64),
+    outline = Color(0xFF777B80),
+    outlineVariant = Color(0xFFAFB2B7),
+    glassBorder = Color(0x24777B80),
     specularEdge = Color(0x00FFFFFF),
-    hairlineDivider = Color(0x14000000),
+    hairlineDivider = Color(0x1A000000),
+    primaryContainer = Color(0xFFBDEFBF),
+    onPrimaryContainer = Color(0xFF2F5B37),
+    secondary = Color(0xFF526073),
+    secondaryContainer = Color(0xFFD4E4FA),
+    onSecondaryContainer = Color(0xFF445365),
+    errorContainer = Color(0xFFFFDAD6),
+    onErrorContainer = Color(0xFF570007),
 )
 
 private val FlagshipDarkMaterialScheme = darkColorScheme(
     primary = FlagshipDarkColors.connectedEmerald,
     onPrimary = FlagshipDarkColors.onConnectedEmerald,
-    secondary = FlagshipDarkColors.rootBlue,
+    primaryContainer = FlagshipDarkColors.primaryContainer,
+    onPrimaryContainer = FlagshipDarkColors.onPrimaryContainer,
+    secondary = FlagshipDarkColors.secondary,
     onSecondary = FlagshipDarkColors.onRootBlue,
+    secondaryContainer = FlagshipDarkColors.secondaryContainer,
+    onSecondaryContainer = FlagshipDarkColors.onSecondaryContainer,
     tertiary = FlagshipDarkColors.latencyAmber,
     onTertiary = FlagshipDarkColors.onLatencyAmber,
     error = FlagshipDarkColors.errorRed,
     onError = FlagshipDarkColors.onErrorRed,
+    errorContainer = FlagshipDarkColors.errorContainer,
+    onErrorContainer = FlagshipDarkColors.onErrorContainer,
     background = FlagshipDarkColors.background,
     onBackground = FlagshipDarkColors.onSurface,
     surface = FlagshipDarkColors.background,
     onSurface = FlagshipDarkColors.onSurface,
-    surfaceVariant = FlagshipDarkColors.surfaceContainerHigh,
+    surfaceVariant = FlagshipDarkColors.surfaceContainerHighest,
     onSurfaceVariant = FlagshipDarkColors.onSurfaceVariant,
     surfaceContainerLowest = FlagshipDarkColors.surfaceContainerLowest,
     surfaceContainerLow = FlagshipDarkColors.surfaceContainerLow,
     surfaceContainer = FlagshipDarkColors.surfaceContainer,
     surfaceContainerHigh = FlagshipDarkColors.surfaceContainerHigh,
+    surfaceContainerHighest = FlagshipDarkColors.surfaceContainerHighest,
     outline = FlagshipDarkColors.outline,
     outlineVariant = FlagshipDarkColors.outlineVariant,
 )
@@ -184,22 +215,29 @@ private val FlagshipDarkMaterialScheme = darkColorScheme(
 private val FlagshipLightMaterialScheme = lightColorScheme(
     primary = FlagshipLightColors.connectedEmerald,
     onPrimary = FlagshipLightColors.onConnectedEmerald,
-    secondary = FlagshipLightColors.rootBlue,
+    primaryContainer = FlagshipLightColors.primaryContainer,
+    onPrimaryContainer = FlagshipLightColors.onPrimaryContainer,
+    secondary = FlagshipLightColors.secondary,
     onSecondary = FlagshipLightColors.onRootBlue,
+    secondaryContainer = FlagshipLightColors.secondaryContainer,
+    onSecondaryContainer = FlagshipLightColors.onSecondaryContainer,
     tertiary = FlagshipLightColors.latencyAmber,
     onTertiary = FlagshipLightColors.onLatencyAmber,
     error = FlagshipLightColors.errorRed,
     onError = FlagshipLightColors.onErrorRed,
+    errorContainer = FlagshipLightColors.errorContainer,
+    onErrorContainer = FlagshipLightColors.onErrorContainer,
     background = FlagshipLightColors.background,
     onBackground = FlagshipLightColors.onSurface,
     surface = FlagshipLightColors.background,
     onSurface = FlagshipLightColors.onSurface,
-    surfaceVariant = FlagshipLightColors.surfaceContainerHigh,
+    surfaceVariant = FlagshipLightColors.surfaceContainerHighest,
     onSurfaceVariant = FlagshipLightColors.onSurfaceVariant,
     surfaceContainerLowest = FlagshipLightColors.surfaceContainerLowest,
     surfaceContainerLow = FlagshipLightColors.surfaceContainerLow,
     surfaceContainer = FlagshipLightColors.surfaceContainer,
     surfaceContainerHigh = FlagshipLightColors.surfaceContainerHigh,
+    surfaceContainerHighest = FlagshipLightColors.surfaceContainerHighest,
     outline = FlagshipLightColors.outline,
     outlineVariant = FlagshipLightColors.outlineVariant,
 )
@@ -591,26 +629,98 @@ fun AppleCapsuleSwitch(
                 }
                 .size(32.dp)
                 .clip(CircleShape)
-                .background(if (isConnecting) colors.background else Color.White),
+                .background(
+                    when {
+                        isConnecting -> colors.background
+                        checked -> colors.onConnectedEmerald
+                        else -> colors.outline
+                    },
+                ),
             contentAlignment = Alignment.Center,
         ) {
             when {
                 isConnecting -> CircularProgressIndicator(
                     modifier = Modifier.size(16.dp),
-                    color = colors.onSurface,
+                    color = colors.connectedEmerald,
                     strokeWidth = 2.dp,
                 )
                 checked -> Icon(
                     painter = rememberSymbolPainter(MiuixIcons.Symbol.Ok),
                     contentDescription = "Connected",
-                    tint = Color(0xFF16A34A),
+                    tint = colors.onPrimaryContainer,
                     modifier = Modifier.size(15.dp),
                 )
                 else -> Icon(
                     painter = rememberSymbolPainter(MiuixIcons.Symbol.Power),
                     contentDescription = "Disconnected",
-                    tint = Color(0xFF525252),
+                    tint = colors.surfaceContainerLow,
                     modifier = Modifier.size(15.dp),
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Material 3 Expressive switch matching the updated Stitch design (sage track, dark thumb + checkmark).
+ */
+@Composable
+fun VlessM3Switch(
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = LocalVlessColors.current
+    val density = LocalDensity.current
+    val trackColor by animateColorAsState(
+        targetValue = if (checked) colors.connectedEmerald else colors.surfaceContainerHigh,
+        animationSpec = tween(180),
+        label = "m3-switch-track",
+    )
+    val thumbProgress by animateFloatAsState(
+        targetValue = if (checked) 1f else 0f,
+        animationSpec = spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMedium),
+        label = "m3-switch-progress",
+    )
+    val travelPx = with(density) { 20.dp.toPx() }
+    val thumbSize = if (checked) 24.dp else 18.dp
+    val thumbOffsetY = if (checked) 0.dp else 3.dp
+
+    Box(
+        modifier = modifier
+            .width(50.dp)
+            .height(30.dp)
+            .clip(CircleShape)
+            .background(trackColor)
+            .border(
+                width = if (checked) 0.dp else 1.dp,
+                color = if (checked) Color.Transparent else colors.outlineVariant,
+                shape = CircleShape,
+            )
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = { onCheckedChange(!checked) },
+            )
+            .padding(horizontal = 3.dp, vertical = 3.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .graphicsLayer {
+                    translationX = travelPx * thumbProgress + if (checked) 0f else 3f
+                    translationY = with(density) { thumbOffsetY.toPx() }
+                }
+                .size(thumbSize)
+                .clip(CircleShape)
+                .background(if (checked) colors.onConnectedEmerald else colors.outline),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (checked) {
+                Icon(
+                    painter = rememberSymbolPainter(MiuixIcons.Symbol.Ok),
+                    contentDescription = null,
+                    tint = colors.onPrimaryContainer,
+                    modifier = Modifier.size(13.dp),
                 )
             }
         }
