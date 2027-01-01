@@ -43,8 +43,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialExpressiveTheme
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MotionScheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -414,6 +417,7 @@ val LocalVlessColors = staticCompositionLocalOf { FlagshipDarkColors }
 /**
  * Stitch 8608726843549178542 Material 3 Expressive Dark theme (default polarity is always dark).
  */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun AsteriskVlessTheme(
     darkTheme: Boolean = true,
@@ -422,8 +426,9 @@ fun AsteriskVlessTheme(
     val palette = if (darkTheme) FlagshipDarkColors else FlagshipLightColors
     val colorScheme = if (darkTheme) FlagshipDarkMaterialScheme else FlagshipLightMaterialScheme
     CompositionLocalProvider(LocalVlessColors provides palette) {
-        MaterialTheme(
+        MaterialExpressiveTheme(
             colorScheme = colorScheme,
+            motionScheme = MotionScheme.expressive(),
             typography = AsteriskVlessTypography,
             shapes = AsteriskVlessShapes,
             content = content,
@@ -555,12 +560,14 @@ fun M3IconBadge(
     size: Dp = 36.dp,
     iconSize: Dp = 19.dp,
     cornerRadius: Dp = 10.dp,
+    containerShape: Shape? = null,
     contentDescription: String? = null,
 ) {
+    val shape = containerShape ?: RoundedCornerShape(cornerRadius)
     Box(
         modifier = Modifier
             .size(size)
-            .clip(RoundedCornerShape(cornerRadius))
+            .clip(shape)
             .background(containerColor),
         contentAlignment = Alignment.Center,
     ) {

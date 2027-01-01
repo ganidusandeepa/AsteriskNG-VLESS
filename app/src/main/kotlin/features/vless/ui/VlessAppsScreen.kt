@@ -41,7 +41,11 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.rememberTextFieldState
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ButtonGroupDefaults
+import androidx.compose.material3.ContainedLoadingIndicator
+import androidx.compose.material3.ToggleButton
+import androidx.compose.material3.ToggleButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -103,6 +107,7 @@ private val SplitModeTabs = listOf(
     SplitModeTab(ProxyAppListModeBlacklist, "Blacklist"),
 )
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun VlessAppsScreen(
     backdrop: Backdrop?,
@@ -323,9 +328,10 @@ fun VlessAppsScreen(
                     .weight(1f),
                 contentAlignment = Alignment.Center,
             ) {
-                CircularProgressIndicator(
-                    color = colors.connectedEmerald,
-                    strokeWidth = 2.8.dp,
+                ContainedLoadingIndicator(
+                    modifier = Modifier.size(56.dp),
+                    containerColor = colors.surfaceContainerHigh,
+                    indicatorColor = colors.connectedEmerald,
                 )
             }
         } else {
@@ -467,70 +473,47 @@ fun VlessAppsScreen(
     }
 }
 
-@SuppressLint("UnusedBoxWithConstraintsScope")
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun AppleSegmentedModeControl(
     selectedMode: Int,
     onSelectMode: (Int) -> Unit,
 ) {
     val colors = LocalVlessColors.current
-    val density = LocalDensity.current
-    val selectedIdx = SplitModeTabs.indexOfFirst { it.mode == selectedMode }.coerceAtLeast(0)
-
-    BoxWithConstraints(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(44.dp)
-            .clip(CircleShape)
-            .background(colors.surfaceContainer)
-            .border(1.dp, colors.outlineVariant.copy(alpha = 0.42f), CircleShape)
-            .padding(4.dp),
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
     ) {
-        val tabWidth = maxWidth / SplitModeTabs.size
-        val tabWidthPx = with(density) { tabWidth.toPx() }
-        val animatedIndex by animateFloatAsState(
-            targetValue = selectedIdx.toFloat(),
-            animationSpec = spring(dampingRatio = 0.80f, stiffness = 460f),
-            label = "m3-seg-index",
-        )
-
-        Box(
-            modifier = Modifier
-                .graphicsLayer {
-                    translationX = tabWidthPx * animatedIndex
-                }
-                .width(tabWidth)
-                .fillMaxHeight()
-                .clip(CircleShape)
-                .background(colors.secondaryContainer),
-        )
-
-        Row(modifier = Modifier.fillMaxSize()) {
-            SplitModeTabs.forEach { tab ->
-                val isSelected = tab.mode == selectedMode
-                val labelColor by animateColorAsState(
-                    targetValue = if (isSelected) colors.onSecondaryContainer else colors.onSurfaceVariant,
-                    animationSpec = tween(150),
-                    label = "seg-label-color",
+        SplitModeTabs.forEachIndexed { index, tab ->
+            val checked = tab.mode == selectedMode
+            val shapes = when (index) {
+                0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
+                SplitModeTabs.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
+                else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
+            }
+            ToggleButton(
+                checked = checked,
+                onCheckedChange = { onSelectMode(tab.mode) },
+                shapes = shapes,
+                colors = ToggleButtonDefaults.colors(
+                    containerColor = colors.surfaceContainer,
+                    contentColor = colors.onSurfaceVariant,
+                    checkedContainerColor = colors.secondaryContainer,
+                    checkedContentColor = colors.onSecondaryContainer,
+                ),
+                border = BorderStroke(
+                    1.dp,
+                    if (checked) colors.secondary.copy(alpha = 0.35f) else colors.outlineVariant.copy(alpha = 0.4f),
+                ),
+                modifier = Modifier
+                    .weight(1f)
+                    .height(44.dp),
+            ) {
+                Text(
+                    text = tab.label,
+                    style = MaterialTheme.typography.labelLarge,
+                    maxLines = 1,
                 )
-                val interactionSource = remember { MutableInteractionSource() }
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                        .clip(CircleShape)
-                        .clickable(
-                            interactionSource = interactionSource,
-                            indication = ripple(bounded = true, color = colors.secondary.copy(alpha = 0.25f)),
-                        ) { onSelectMode(tab.mode) },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = tab.label,
-                        style = MaterialTheme.typography.labelLarge,
-                        color = labelColor,
-                    )
-                }
             }
         }
     }

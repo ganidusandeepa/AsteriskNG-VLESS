@@ -127,7 +127,10 @@ internal class AndroidProxyLatencyTester(
                     inbounds = emptyList(),
                 ),
             )
-            Libv2ray.measureOutboundDelay(configJson, appState.connectionTestUrl)
+            val timeoutSeconds = appState.connectionTestTimeoutSeconds.coerceIn(1, 60).toLong()
+            java.util.concurrent.CompletableFuture.supplyAsync {
+                Libv2ray.measureOutboundDelay(configJson, appState.connectionTestUrl)
+            }.get(timeoutSeconds, java.util.concurrent.TimeUnit.SECONDS)
         }.onSuccess { millis ->
             AndroidAppLogger.debug(LogTag, "Real connection latency test serverId=${server.id} result=${millis}ms")
         }.onFailure { error ->

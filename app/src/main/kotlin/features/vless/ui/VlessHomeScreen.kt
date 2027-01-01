@@ -72,7 +72,17 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularWavyProgressIndicator
+import androidx.compose.material3.ContainedLoadingIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.SplitButtonDefaults
+import androidx.compose.material3.SplitButtonLayout
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearWavyProgressIndicator
+import androidx.compose.material3.MaterialShapes
+import androidx.compose.material3.toShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -113,6 +123,7 @@ import app.modes.ProxyAppListModeBlacklist
 import app.modes.ProxyAppListModeGlobal
 import app.modes.ProxyAppListModeWhitelist
 import app.navigation.Route
+import engine.keepalive.KeepAliveQuickPresets
 import engine.keepalive.formatKeepAliveSpeed
 import engine.proxy.ProxyServiceResult
 import engine.proxy.latency.ProxyServerLatencyTestMode
@@ -124,6 +135,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.blur.Backdrop
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun VlessHomeScreen(
     backdrop: Backdrop?,
@@ -542,54 +554,31 @@ fun VlessHomeScreen(
                             animationSpec = tween(220),
                             label = "hero-shield-tint",
                         )
-                        val arcRotation = if (isConnecting && !batterySaverEnabled) {
-                            val infinite = rememberInfiniteTransition(label = "shield-spin")
-                            val angle by infinite.animateFloat(
-                                initialValue = 0f,
-                                targetValue = 360f,
-                                animationSpec = infiniteRepeatable(tween(1100), RepeatMode.Restart),
-                                label = "shield-angle",
+                        if (isConnecting && !batterySaverEnabled) {
+                            ContainedLoadingIndicator(
+                                modifier = Modifier.size(48.dp),
+                                containerColor = colors.secondaryContainer,
+                                indicatorColor = colors.secondary,
                             )
-                            angle
                         } else {
-                            0f
-                        }
-                        Box(
-                            modifier = Modifier
-                                .size(46.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    if (state.isRunning) colors.primaryContainer.copy(alpha = 0.35f) else colors.surfaceContainerHigh,
-                                ),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Canvas(
+                            Box(
                                 modifier = Modifier
-                                    .fillMaxSize()
-                                    .rotate(arcRotation),
+                                    .size(48.dp)
+                                    .clip(MaterialShapes.Cookie9Sided.toShape())
+                                    .background(
+                                        if (state.isRunning) colors.primaryContainer else colors.surfaceContainerHigh,
+                                    ),
+                                contentAlignment = Alignment.Center,
                             ) {
-                                drawCircle(
-                                    color = shieldTint.copy(alpha = if (state.isRunning) 0.55f else 0.25f),
-                                    style = Stroke(width = 1.6.dp.toPx()),
+                                Icon(
+                                    painter = painterResource(
+                                        if (state.isRunning) R.drawable.ic_ms_verified_user else R.drawable.ic_ms_shield,
+                                    ),
+                                    contentDescription = null,
+                                    tint = shieldTint,
+                                    modifier = Modifier.size(22.dp),
                                 )
-                                if (isConnecting) {
-                                    drawArc(
-                                        color = shieldTint,
-                                        startAngle = 0f,
-                                        sweepAngle = 110f,
-                                        useCenter = false,
-                                        style = Stroke(width = 2.4.dp.toPx(), cap = StrokeCap.Round),
-                                    )
-                                }
                             }
-                            Icon(
-                                painter = painterResource(
-                                    if (state.isRunning) R.drawable.ic_ms_verified_user else R.drawable.ic_ms_shield,
-                                ),
-                                contentDescription = null,
-                                tint = shieldTint,
-                                modifier = Modifier.size(22.dp),
-                            )
                         }
 
                         Column(
@@ -879,9 +868,9 @@ fun VlessHomeScreen(
                         iconRes = R.drawable.ic_ms_dns,
                         tint = colors.connectedEmerald,
                         containerColor = colors.primaryContainer.copy(alpha = 0.55f),
-                        size = 40.dp,
+                        size = 42.dp,
                         iconSize = 20.dp,
-                        cornerRadius = 12.dp,
+                        containerShape = MaterialShapes.Cookie6Sided.toShape(),
                     )
 
                     Column(
@@ -1023,9 +1012,9 @@ fun VlessHomeScreen(
                     iconRes = R.drawable.ic_ms_vital_signs,
                     tint = if (kaConfig.enabled) colors.connectedEmerald else colors.onSurfaceVariant,
                     containerColor = if (kaConfig.enabled) colors.primaryContainer.copy(alpha = 0.55f) else colors.surfaceContainerHigh,
-                    size = 40.dp,
+                    size = 42.dp,
                     iconSize = 20.dp,
-                    cornerRadius = 12.dp,
+                    containerShape = MaterialShapes.Clover4Leaf.toShape(),
                 )
 
                 Column(
@@ -1046,24 +1035,80 @@ fun VlessHomeScreen(
                     )
                 }
 
-                Button(
-                    onClick = {
-                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        keepAliveController.pingNow()
-                        scope.launch { services.tipNotifier.show("Keep-alive pulse sent") }
-                    },
-                    shape = CircleShape,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = colors.connectedEmerald,
-                        contentColor = colors.onConnectedEmerald,
-                    ),
-                    contentPadding = PaddingValues(horizontal = 18.dp, vertical = 8.dp),
-                    modifier = Modifier.height(34.dp),
-                ) {
-                    Text(
-                        text = "Pulse",
-                        style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.5.sp),
+                var pulseMenuExpanded by remember { mutableStateOf(false) }
+                Box {
+                    SplitButtonLayout(
+                        leadingButton = {
+                            SplitButtonDefaults.LeadingButton(
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    keepAliveController.pingNow()
+                                    scope.launch { services.tipNotifier.show("Keep-alive pulse sent") }
+                                },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = colors.connectedEmerald,
+                                    contentColor = colors.onConnectedEmerald,
+                                ),
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+                                modifier = Modifier.height(36.dp),
+                            ) {
+                                Text(
+                                    text = "Pulse",
+                                    style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.sp),
+                                )
+                            }
+                        },
+                        trailingButton = {
+                            SplitButtonDefaults.TrailingButton(
+                                checked = pulseMenuExpanded,
+                                onCheckedChange = { pulseMenuExpanded = it },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = colors.connectedEmerald,
+                                    contentColor = colors.onConnectedEmerald,
+                                ),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                modifier = Modifier.height(36.dp),
+                            ) {
+                                Icon(
+                                    painter = painterResource(
+                                        if (pulseMenuExpanded) R.drawable.ic_ms_expand_less else R.drawable.ic_ms_expand_more,
+                                    ),
+                                    contentDescription = "Keep-Alive presets",
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+                        },
                     )
+                    DropdownMenu(
+                        expanded = pulseMenuExpanded,
+                        onDismissRequest = { pulseMenuExpanded = false },
+                        containerColor = colors.surfaceContainerHigh,
+                    ) {
+                        KeepAliveQuickPresets.forEach { preset ->
+                            DropdownMenuItem(
+                                text = {
+                                    Column {
+                                        Text(preset.label, style = MaterialTheme.typography.titleSmall, color = colors.onSurface)
+                                        Text(preset.subtitle, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                                    }
+                                },
+                                onClick = {
+                                    pulseMenuExpanded = false
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    keepAliveController.applyPreset(preset)
+                                    keepAliveController.setEnabled(true)
+                                    scope.launch { services.tipNotifier.show("Applied ${preset.label}") }
+                                },
+                            )
+                        }
+                        DropdownMenuItem(
+                            text = { Text("Configure…", style = MaterialTheme.typography.titleSmall, color = colors.connectedEmerald) },
+                            onClick = {
+                                pulseMenuExpanded = false
+                                showKeepAliveSheet = true
+                            },
+                        )
+                    }
                 }
             }
         }
@@ -1498,6 +1543,7 @@ private fun ThroughputSparkline(
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun VpnExitIpCard(
     backdrop: Backdrop?,
@@ -1634,12 +1680,20 @@ private fun VpnExitIpCard(
                                 .clickable(enabled = !isLoading, onClick = onRefresh),
                             contentAlignment = Alignment.Center,
                         ) {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_ms_refresh),
-                                contentDescription = "Refresh exit IP",
-                                tint = if (isLoading) colors.latencyAmber else colors.onSurface,
-                                modifier = Modifier.size(15.dp),
-                            )
+                            if (isLoading && !batterySaverEnabled) {
+                                CircularWavyProgressIndicator(
+                                    color = colors.connectedEmerald,
+                                    trackColor = colors.surfaceContainerHighest,
+                                    modifier = Modifier.size(17.dp),
+                                )
+                            } else {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_ms_refresh),
+                                    contentDescription = "Refresh exit IP",
+                                    tint = colors.onSurface,
+                                    modifier = Modifier.size(15.dp),
+                                )
+                            }
                         }
                     }
                 }
@@ -1686,6 +1740,7 @@ private fun VpnExitIpCard(
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun MonthlyDataUsageCard(
     backdrop: Backdrop?,
@@ -1890,20 +1945,12 @@ private fun MonthlyDataUsageCard(
                             )
                         }
                     }
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(3.dp)
-                            .clip(RoundedCornerShape(50))
-                            .background(colors.hairlineDivider),
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth(capStatus.fraction.coerceIn(0f, 1f))
-                                .height(3.dp)
-                                .background(capColor),
-                        )
-                    }
+                    LinearWavyProgressIndicator(
+                        progress = { capStatus.fraction.coerceIn(0f, 1f) },
+                        color = capColor,
+                        trackColor = colors.surfaceContainerHighest,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
                 }
             }
 

@@ -34,8 +34,14 @@ import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.SplitButtonDefaults
+import androidx.compose.material3.SplitButtonLayout
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
@@ -104,7 +110,7 @@ import utils.generateQrCodeImageBitmap
 
 private const val VlessEditResultKey = "vless-node-edit-result"
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun VlessNodesScreen(
     backdrop: Backdrop?,
@@ -253,29 +259,130 @@ fun VlessNodesScreen(
                             }
                         }
 
-                        Surface(
-                            shape = CircleShape,
-                            color = colors.connectedEmerald,
-                            onClick = {
-                                importUriDraft = ""
-                                showImportSheet = true
-                            },
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        var importMenuExpanded by remember { mutableStateOf(false) }
+                        Box {
+                            SplitButtonLayout(
+                                leadingButton = {
+                                    SplitButtonDefaults.LeadingButton(
+                                        onClick = {
+                                            importUriDraft = ""
+                                            showImportSheet = true
+                                        },
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = colors.connectedEmerald,
+                                            contentColor = colors.onConnectedEmerald,
+                                        ),
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                                        modifier = Modifier.height(36.dp),
+                                    ) {
+                                        Icon(
+                                            painter = painterResource(R.drawable.ic_ms_add),
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text(
+                                            text = "Import",
+                                            style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.sp, fontWeight = FontWeight.Bold),
+                                        )
+                                    }
+                                },
+                                trailingButton = {
+                                    SplitButtonDefaults.TrailingButton(
+                                        checked = importMenuExpanded,
+                                        onCheckedChange = { importMenuExpanded = it },
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = colors.connectedEmerald,
+                                            contentColor = colors.onConnectedEmerald,
+                                        ),
+                                        contentPadding = PaddingValues(horizontal = 7.dp, vertical = 0.dp),
+                                        modifier = Modifier.height(36.dp),
+                                    ) {
+                                        Icon(
+                                            painter = painterResource(
+                                                if (importMenuExpanded) R.drawable.ic_ms_expand_less else R.drawable.ic_ms_expand_more,
+                                            ),
+                                            contentDescription = "More import options",
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                    }
+                                },
+                            )
+                            DropdownMenu(
+                                expanded = importMenuExpanded,
+                                onDismissRequest = { importMenuExpanded = false },
+                                containerColor = colors.surfaceContainerHigh,
                             ) {
-                                Icon(
-                                    painter = painterResource(R.drawable.ic_ms_add),
-                                    contentDescription = null,
-                                    tint = colors.onConnectedEmerald,
-                                    modifier = Modifier.size(16.dp),
+                                DropdownMenuItem(
+                                    text = { Text("Paste URI", style = MaterialTheme.typography.titleSmall, color = colors.onSurface) },
+                                    leadingIcon = {
+                                        Icon(
+                                            painter = painterResource(R.drawable.ic_ms_content_paste),
+                                            contentDescription = null,
+                                            tint = colors.connectedEmerald,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    },
+                                    onClick = {
+                                        importMenuExpanded = false
+                                        scope.launch {
+                                            try {
+                                                val clip = clipboard.getPlainText()?.trim().orEmpty()
+                                                if (clip.startsWith("vless://", ignoreCase = true) &&
+                                                    parseAndValidateVlessUri(clip).isSuccess
+                                                ) {
+                                                    controller.importVlessUri(clip, selectAfterImport = true)
+                                                        .onSuccess { imported ->
+                                                            services.tipNotifier.show("Imported ${imported.remarks}")
+                                                        }
+                                                        .onFailure {
+                                                            importUriDraft = clip
+                                                            showImportSheet = true
+                                                        }
+                                                } else {
+                                                    importUriDraft = clip
+                                                    showImportSheet = true
+                                                }
+                                            } catch (e: kotlinx.coroutines.CancellationException) {
+                                                throw e
+                                            } catch (t: Throwable) {
+                                                services.tipNotifier.show(t.message ?: "Clipboard import failed")
+                                            }
+                                        }
+                                    },
                                 )
-                                Text(
-                                    text = "Import",
-                                    style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.sp, fontWeight = FontWeight.Bold),
-                                    color = colors.onConnectedEmerald,
+                                DropdownMenuItem(
+                                    text = { Text("Scan QR Code", style = MaterialTheme.typography.titleSmall, color = colors.onSurface) },
+                                    leadingIcon = {
+                                        Icon(
+                                            painter = painterResource(R.drawable.ic_ms_qr_code_scanner),
+                                            contentDescription = null,
+                                            tint = colors.secondary,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    },
+                                    onClick = {
+                                        importMenuExpanded = false
+                                        scope.launch {
+                                            try {
+                                                val scanned = services.qrScanner()?.trim().orEmpty()
+                                                if (scanned.isEmpty()) return@launch
+                                                controller.importVlessUri(scanned, selectAfterImport = true)
+                                                    .onSuccess { imported ->
+                                                        services.tipNotifier.show("Imported ${imported.remarks}")
+                                                    }
+                                                    .onFailure { error ->
+                                                        importUriDraft = scanned
+                                                        showImportSheet = true
+                                                        services.tipNotifier.show(error.message ?: "Invalid QR VLESS URI")
+                                                    }
+                                            } catch (e: kotlinx.coroutines.CancellationException) {
+                                                throw e
+                                            } catch (t: Throwable) {
+                                                services.tipNotifier.show(t.message ?: "QR scanner failed")
+                                            }
+                                        }
+                                    },
                                 )
                             }
                         }
@@ -331,76 +438,6 @@ fun VlessNodesScreen(
                             )
                         }
                     }
-                }
-
-                // Quick Paste / Scan row kept super compact so no functionality is lost
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    NodesActionTile(
-                        iconRes = R.drawable.ic_ms_content_paste,
-                        label = "Paste URI",
-                        accentColor = colors.connectedEmerald,
-                        backdrop = backdrop,
-                        batterySaverEnabled = batterySaverEnabled,
-                        onClick = {
-                            scope.launch {
-                                try {
-                                    val clip = clipboard.getPlainText()?.trim().orEmpty()
-                                    if (clip.startsWith("vless://", ignoreCase = true) &&
-                                        parseAndValidateVlessUri(clip).isSuccess
-                                    ) {
-                                        controller.importVlessUri(clip, selectAfterImport = true)
-                                            .onSuccess { imported ->
-                                                services.tipNotifier.show("Imported ${imported.remarks}")
-                                            }
-                                            .onFailure {
-                                                importUriDraft = clip
-                                                showImportSheet = true
-                                            }
-                                    } else {
-                                        importUriDraft = clip
-                                        showImportSheet = true
-                                    }
-                                } catch (e: kotlinx.coroutines.CancellationException) {
-                                    throw e
-                                } catch (t: Throwable) {
-                                    services.tipNotifier.show(t.message ?: "Clipboard import failed")
-                                }
-                            }
-                        },
-                        modifier = Modifier.weight(1f),
-                    )
-                    NodesActionTile(
-                        iconRes = R.drawable.ic_ms_qr_code_scanner,
-                        label = "Scan QR",
-                        accentColor = colors.secondary,
-                        backdrop = backdrop,
-                        batterySaverEnabled = batterySaverEnabled,
-                        onClick = {
-                            scope.launch {
-                                try {
-                                    val scanned = services.qrScanner()?.trim().orEmpty()
-                                    if (scanned.isEmpty()) return@launch
-                                    controller.importVlessUri(scanned, selectAfterImport = true)
-                                        .onSuccess { imported ->
-                                            services.tipNotifier.show("Imported ${imported.remarks}")
-                                        }
-                                        .onFailure { error ->
-                                            importUriDraft = scanned
-                                            showImportSheet = true
-                                            services.tipNotifier.show(error.message ?: "Invalid QR VLESS URI")
-                                        }
-                                } catch (e: kotlinx.coroutines.CancellationException) {
-                                    throw e
-                                } catch (t: Throwable) {
-                                    services.tipNotifier.show(t.message ?: "QR scanner failed")
-                                }
-                            }
-                        },
-                        modifier = Modifier.weight(1f),
-                    )
                 }
 
                 // Stitch section eyebrow + "Smart Select Fastest" pill
@@ -994,6 +1031,7 @@ fun VlessNodesScreen(
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun NodesActionTile(
     @DrawableRes iconRes: Int,
@@ -1022,28 +1060,10 @@ private fun NodesActionTile(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (isLoading && !batterySaverEnabled) {
-                val scanComp by rememberLottieComposition(
-                    LottieCompositionSpec.RawRes(R.raw.anim_node_scan),
+                LoadingIndicator(
+                    color = accentColor,
+                    modifier = Modifier.size(18.dp),
                 )
-                val scanProgress by animateLottieCompositionAsState(
-                    composition = scanComp,
-                    isPlaying = true,
-                    iterations = LottieConstants.IterateForever,
-                )
-                if (scanComp != null) {
-                    LottieAnimation(
-                        composition = scanComp,
-                        progress = { scanProgress },
-                        modifier = Modifier.size(16.dp),
-                    )
-                } else {
-                    Icon(
-                        painter = painterResource(iconRes),
-                        contentDescription = label,
-                        tint = accentColor,
-                        modifier = Modifier.size(16.dp),
-                    )
-                }
             } else {
                 Icon(
                     painter = painterResource(iconRes),

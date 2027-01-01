@@ -10,10 +10,10 @@ import org.gradle.api.tasks.TaskAction
 
 object ProjectConfig {
     const val PROJECT_NAME = "AsteriskNG"
-    const val VERSION_NAME = "1.5.7"
+    const val VERSION_NAME = "1.5.9-vless"
     const val PACKAGE_NAME = "org.asterisk.zcc.ang"
-    const val ASTERISKD_VERSION = "v2.5.8"
-    const val BPF2SOCKS_VERSION = "v1.2.9"
+    const val ASTERISKD_VERSION = "v2.5.11"
+    const val BPF2SOCKS_VERSION = "v1.2.11"
     const val BPF_MATCHER_VERSION = "v1.0.4"
     const val ENHANCE_VERSION = "v1.0.13"
     const val ANDROID_LIB_XRAY_LITE_VERSION = "v26.12.25"

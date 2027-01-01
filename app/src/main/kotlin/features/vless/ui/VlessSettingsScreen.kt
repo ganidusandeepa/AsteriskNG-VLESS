@@ -32,7 +32,12 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.ToggleButton
+import androidx.compose.material3.ToggleButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -96,7 +101,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun VlessSettingsScreen(
     backdrop: Backdrop?,
@@ -120,6 +125,7 @@ fun VlessSettingsScreen(
     var showBypassPicker by remember { mutableStateOf(false) }
     var showKeepAliveSheet by remember { mutableStateOf(false) }
     var showSimPicker by remember { mutableStateOf(false) }
+    var showUpdateSheet by remember { mutableStateOf(false) }
     var tetherStatus by remember { mutableStateOf<RootTetherStatus?>(null) }
     var isRefreshingTether by remember { mutableStateOf(false) }
     var activeCellularIfaces by remember { mutableStateOf<List<String>>(emptyList()) }
@@ -231,85 +237,66 @@ fun VlessSettingsScreen(
                 .m3StaggerEnter(0, batterySaverEnabled),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            LiquidGlassSurface(
-                shape = RoundedCornerShape(18.dp),
-                backdrop = backdrop,
-                blurRadius = 22.dp,
-                containerColor = colors.surfaceContainer,
-                glassAlpha = 0.86f,
-                batterySaverEnabled = batterySaverEnabled,
+            Row(
                 modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
             ) {
-                BoxWithConstraints(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(46.dp)
-                        .padding(4.dp),
-                ) {
-                    val segW = maxWidth / engineModes.size
-                    val segWPx = with(density) { segW.toPx() }
-                    val animIdx by animateFloatAsState(
-                        targetValue = selectedEngineIdx.toFloat(),
-                        animationSpec = spring(dampingRatio = 0.78f, stiffness = 420f),
-                        label = "root-engine-seg",
-                    )
-                    Box(
-                        modifier = Modifier
-                            .graphicsLayer { translationX = segWPx * animIdx }
-                            .width(segW)
-                            .fillMaxHeight()
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(colors.primaryContainer)
-                            .border(0.8.dp, colors.connectedEmerald.copy(alpha = 0.45f), RoundedCornerShape(14.dp)),
-                    )
-                    Row(modifier = Modifier.fillMaxSize()) {
-                        engineModes.forEach { (mode, label, _) ->
-                            val selected = state.transportMode == mode
-                            Row(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxHeight()
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .clickable {
-                                        if (state.transportMode == mode) return@clickable
-                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        scope.launch {
-                                            try {
-                                                when (val res = controller.switchRootMode(mode)) {
-                                                    is SwitchRunModeResult.RootUnavailable -> services.tipNotifier.show("Root (su) unavailable")
-                                                    is SwitchRunModeResult.StopFailed -> services.tipNotifier.show(res.error.message ?: "Stop failed")
-                                                    is SwitchRunModeResult.Success -> services.tipNotifier.show("Switched to Root $label")
-                                                }
-                                            } catch (e: kotlinx.coroutines.CancellationException) {
-                                                throw e
-                                            } catch (t: Throwable) {
-                                                services.tipNotifier.show(t.message ?: "Mode switch failed")
-                                            }
-                                        }
-                                    },
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.Center,
-                            ) {
-                                if (selected) {
-                                    Icon(
-                                        painter = painterResource(R.drawable.ic_ms_check_bold),
-                                        contentDescription = null,
-                                        tint = colors.onPrimaryContainer,
-                                        modifier = Modifier.size(13.dp),
-                                    )
-                                    Spacer(modifier = Modifier.width(4.dp))
+                engineModes.forEachIndexed { index, (mode, label, _) ->
+                    val selected = state.transportMode == mode
+                    val shapes = when (index) {
+                        0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
+                        engineModes.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
+                        else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
+                    }
+                    ToggleButton(
+                        checked = selected,
+                        onCheckedChange = {
+                            if (state.transportMode == mode) return@ToggleButton
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            scope.launch {
+                                try {
+                                    when (val res = controller.switchRootMode(mode)) {
+                                        is SwitchRunModeResult.RootUnavailable -> services.tipNotifier.show("Root (su) unavailable")
+                                        is SwitchRunModeResult.StopFailed -> services.tipNotifier.show(res.error.message ?: "Stop failed")
+                                        is SwitchRunModeResult.Success -> services.tipNotifier.show("Switched to Root $label")
+                                    }
+                                } catch (e: kotlinx.coroutines.CancellationException) {
+                                    throw e
+                                } catch (t: Throwable) {
+                                    services.tipNotifier.show(t.message ?: "Mode switch failed")
                                 }
-                                Text(
-                                    text = label,
-                                    style = MaterialTheme.typography.labelMedium.copy(
-                                        fontSize = 12.5.sp,
-                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                    ),
-                                    color = if (selected) colors.onPrimaryContainer else colors.onSurfaceVariant,
-                                    maxLines = 1,
-                                )
                             }
+                        },
+                        shapes = shapes,
+                        colors = ToggleButtonDefaults.colors(
+                            containerColor = colors.surfaceContainer,
+                            contentColor = colors.onSurfaceVariant,
+                            checkedContainerColor = colors.primaryContainer,
+                            checkedContentColor = colors.onPrimaryContainer,
+                        ),
+                        border = BorderStroke(
+                            1.dp,
+                            if (selected) colors.connectedEmerald.copy(alpha = 0.45f) else colors.outlineVariant.copy(alpha = 0.4f),
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(46.dp),
+                    ) {
+                        if (selected) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_ms_check_bold),
+                                contentDescription = null,
+                                modifier = Modifier.size(14.dp),
+                            )
+                            Spacer(modifier = Modifier.width(5.dp))
                         }
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            ),
+                            maxLines = 1,
+                        )
                     }
                 }
             }
@@ -503,6 +490,30 @@ fun VlessSettingsScreen(
                     onCheckedChange = { enabled ->
                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         controller.setNetMergeCoexistence(enabled)
+                    },
+                )
+                SettingsInsetDivider()
+                SettingsSwitchRow(
+                    iconRes = R.drawable.ic_ms_dns,
+                    badgeColor = colors.connectedEmerald,
+                    title = "Use System Hosts (/etc/hosts)",
+                    subtitle = "Load system hosts into Xray DNS (Re-Malwack compatible)",
+                    checked = appState.dnsUseSystemHosts,
+                    onCheckedChange = { enabled ->
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        updateAppState { it.copy(dnsUseSystemHosts = enabled) }
+                    },
+                )
+                SettingsInsetDivider()
+                SettingsSwitchRow(
+                    iconRes = R.drawable.ic_ms_vpn_lock,
+                    badgeColor = colors.onSurfaceVariant,
+                    title = "Allow Apps to Bypass VPN",
+                    subtitle = "Let apps bind directly to cellular/Wi-Fi in VPNService mode",
+                    checked = appState.enableVpnAppBypass,
+                    onCheckedChange = { enabled ->
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        updateAppState { it.copy(enableVpnAppBypass = enabled) }
                     },
                 )
                 SettingsInsetDivider()
@@ -945,6 +956,68 @@ fun VlessSettingsScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    IconBadge(iconRes = R.drawable.ic_ms_speed, tint = colors.secondary)
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "Real Connection Test Timeout",
+                            style = MaterialTheme.typography.titleMedium.copy(fontSize = 14.5.sp),
+                            color = colors.onSurface,
+                        )
+                        val timeoutOptions = listOf(6, 12, 20, 30)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
+                        ) {
+                            timeoutOptions.forEachIndexed { idx, seconds ->
+                                val selected = appState.connectionTestTimeoutSeconds == seconds
+                                val shapes = when (idx) {
+                                    0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
+                                    timeoutOptions.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
+                                    else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
+                                }
+                                ToggleButton(
+                                    checked = selected,
+                                    onCheckedChange = {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        updateAppState { it.copy(connectionTestTimeoutSeconds = seconds) }
+                                    },
+                                    shapes = shapes,
+                                    colors = ToggleButtonDefaults.colors(
+                                        containerColor = colors.surfaceContainerHigh,
+                                        contentColor = colors.onSurfaceVariant,
+                                        checkedContainerColor = colors.primaryContainer,
+                                        checkedContentColor = colors.onPrimaryContainer,
+                                    ),
+                                    border = BorderStroke(
+                                        0.8.dp,
+                                        if (selected) colors.connectedEmerald.copy(alpha = 0.45f) else colors.outlineVariant.copy(alpha = 0.35f),
+                                    ),
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(34.dp),
+                                ) {
+                                    Text(
+                                        text = "${seconds}s",
+                                        style = VlessMonoSmallStyle.copy(
+                                            fontSize = 11.sp,
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                        ),
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                SettingsInsetDivider()
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
                         .clickable {
                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             scope.launch {
@@ -1157,6 +1230,10 @@ fun VlessSettingsScreen(
                 .m3StaggerEnter(5, batterySaverEnabled),
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
+                DiagnosticNavRow(R.drawable.ic_ms_cloud_upload, colors.connectedEmerald, "App Updates (v${app.ProjectInfo.VERSION_NAME})") {
+                    showUpdateSheet = true
+                }
+                SettingsInsetDivider()
                 DiagnosticNavRow(R.drawable.ic_ms_terminal, colors.onSurfaceVariant, "Core & Engine Logs") {
                     navigator.push(Route.CoreLogs)
                 }
@@ -1174,6 +1251,13 @@ fun VlessSettingsScreen(
                 }
             }
         }
+    }
+
+    if (showUpdateSheet) {
+        AppUpdateSheet(
+            isRootMode = state.isRootMode,
+            onDismiss = { showUpdateSheet = false },
+        )
     }
 
     if (showBypassPicker) {

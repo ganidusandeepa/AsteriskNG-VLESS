@@ -37,7 +37,9 @@ import java.net.URI
 
 const val DefaultConnectionTestUrl = NetworkDefaults.CONNECTIVITY_CHECK_URL
 const val DefaultConnectionTestConcurrent = 16
+const val DefaultConnectionTestTimeoutSeconds = 12
 internal val ConnectionTestConcurrentRange = 1..128
+internal val ConnectionTestTimeoutSecondsRange = 1..60
 
 data class AppState(
     val colorMode: Int = ColorModeSystem,
@@ -62,6 +64,7 @@ data class AppState(
     val localProxyUsername: String = "",
     val localProxyPassword: String = "",
     val enableVpnPrivateAddressBypass: Boolean = false,
+    val enableVpnAppBypass: Boolean = false,
     val enableVpnAppendHttpProxy: Boolean = false,
     val enableVpnHevTun: Boolean = false,
 
@@ -114,6 +117,7 @@ data class AppState(
 
     val connectionTestUrl: String = DefaultConnectionTestUrl,
     val connectionTestConcurrent: Int = DefaultConnectionTestConcurrent,
+    val connectionTestTimeoutSeconds: Int = DefaultConnectionTestTimeoutSeconds,
     val observatorySettings: XrayObservatorySettings = XrayObservatorySettings(),
 
     val enableTrafficStatsNotification: Boolean = false,
@@ -128,6 +132,7 @@ data class AppState(
     val enableDirectDnsForProxyServerDomains: Boolean = true,
     val enableDnsParallelQuery: Boolean = false,
     val enableDnsServeStale: Boolean = false,
+    val dnsUseSystemHosts: Boolean = false,
     val enableDnsValidateRegion: Boolean = true,
     val dnsHosts: List<String> = emptyList(),
 
@@ -203,4 +208,5 @@ internal fun isValidConnectionTestUrl(url: String): Boolean {
 internal fun AppState.withNormalizedConnectionTestSettings(): AppState = copy(
     connectionTestUrl = connectionTestUrl.trim().takeIf(::isValidConnectionTestUrl) ?: DefaultConnectionTestUrl,
     connectionTestConcurrent = connectionTestConcurrent.coerceIn(ConnectionTestConcurrentRange),
+    connectionTestTimeoutSeconds = connectionTestTimeoutSeconds.coerceIn(ConnectionTestTimeoutSecondsRange),
 )

@@ -32,6 +32,7 @@ internal data class XrayDnsPlan(
     val routingOptions: XrayDnsRoutingOptions,
     val enableParallelQuery: Boolean,
     val serveStale: Boolean,
+    val useSystemHosts: Boolean,
 )
 
 internal fun XrayConfigRequest.buildXrayDnsPlan(
@@ -65,7 +66,7 @@ private fun AppState.buildXrayDnsPlan(
             directDomains = directDomains,
             startupProxyServerDomains = startupProxyServerDomains,
         ),
-        queryStrategy = if (enableIpv6) "UseIP" else "UseIPv4",
+        queryStrategy = "UseIP",
         tag = XrayTags.PROXY_DNS,
         hosts = dnsHosts.toDnsHostsJson(),
         fakeDns = if (effectiveFakeDnsEnabled) buildXrayFakeDnsConfig() else null,
@@ -75,6 +76,7 @@ private fun AppState.buildXrayDnsPlan(
         ),
         enableParallelQuery = enableDnsParallelQuery,
         serveStale = enableDnsServeStale,
+        useSystemHosts = dnsUseSystemHosts,
     )
 }
 
@@ -86,6 +88,7 @@ internal fun buildXrayDnsConfig(plan: XrayDnsPlan): JsonObject {
         put("disableFallbackIfMatch", true)
         put("enableParallelQuery", plan.enableParallelQuery)
         put("serveStale", plan.serveStale)
+        put("useSystemHosts", plan.useSystemHosts)
         putIfNotEmpty("hosts", plan.hosts)
     }
 }

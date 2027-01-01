@@ -116,11 +116,11 @@ internal fun buildXrayBurstObservatory(appState: AppState, selectors: List<Strin
 }
 
 internal fun AppState.xrayDirectOutboundDomainStrategy(): String {
-    return when {
-        enableIpv6 && enableIpv6Prefer -> "UseIPv6v4"
-        enableIpv6 -> "UseIP"
-        else -> "UseIPv4"
-    }
+    return if (enableIpv6) xrayDualStackDomainStrategy() else "UseIPv4"
+}
+
+private fun AppState.xrayDualStackDomainStrategy(): String {
+    return if (enableIpv6 && enableIpv6Prefer) "UseIPv6v4" else "UseIPv4v6"
 }
 
 private fun buildProxyOutbound(appState: AppState, outboundServer: XrayProxyOutboundServer): JsonObject {
@@ -171,7 +171,7 @@ private fun JsonObject.applyProxyOutboundSettings(appState: AppState, remoteDns:
     }
 
     return withSockopt {
-        put("domainStrategy", appState.xrayDirectOutboundDomainStrategy())
+        put("domainStrategy", appState.xrayDualStackDomainStrategy())
     }
 }
 
@@ -193,7 +193,7 @@ private fun buildBlockOutbound(): JsonObject = buildJsonObject {
 internal fun buildDnsOutbound(appState: AppState): JsonObject = buildJsonObject {
     put("tag", XrayTags.DNS_OUT)
     put("protocol", XrayProtocols.DNS)
-    if (appState.effectiveFakeDnsEnabled) {
+    if (!appState.enableIpv6 || appState.effectiveFakeDnsEnabled) {
         // Empty client AAAA replies without restricting the core's own IPv6 lookups.
         putJsonObject("settings") {
             putJsonArray("rules") {
@@ -238,7 +238,7 @@ private fun buildFragmentOutbound(appState: AppState): JsonObject {
             put("delay", appState.fragmentInterval.ifBlank { DefaultFragmentInterval })
         }
     }
-    return buildFreedomOutbound(XrayTags.FRAGMENT, appState.xrayDirectOutboundDomainStrategy())
+    return buildFreedomOutbound(XrayTags.FRAGMENT, appState.xrayDualStackDomainStrategy())
         .updatedNestedObject("streamSettings", "finalmask") {
             putJsonArray("tcp") { add(mask) }
         }
@@ -312,11 +312,7 @@ private fun JsonObject.withSockopt(block: JsonObjectBuilder.() -> Unit): JsonObj
 }
 
 private fun AppState.wireguardDomainStrategy(): String {
-    return when {
-        enableIpv6 && enableIpv6Prefer -> "ForceIPv6v4"
-        enableIpv6 -> "ForceIP"
-        else -> "ForceIPv4"
-    }
+    return if (enableIpv6 && enableIpv6Prefer) "ForceIPv6v4" else "ForceIPv4v6"
 }
 
 private fun Int.toMuxUdp443Mode(): String {

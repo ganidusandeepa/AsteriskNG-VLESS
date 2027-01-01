@@ -107,6 +107,10 @@ internal class AppSettingsPreferences(
                 KeyEnableVpnPrivateAddressBypass,
                 defaults.enableVpnPrivateAddressBypass,
             ),
+            enableVpnAppBypass = preferences.getBoolean(
+                KeyEnableVpnAppBypass,
+                defaults.enableVpnAppBypass,
+            ),
             enableVpnAppendHttpProxy = preferences.getBoolean(
                 KeyEnableVpnAppendHttpProxy,
                 defaults.enableVpnAppendHttpProxy,
@@ -191,6 +195,7 @@ internal class AppSettingsPreferences(
             ) ?: defaults.fragmentInterval,
             connectionTestUrl = preferences.getString(KeyConnectionTestUrl, defaults.connectionTestUrl) ?: defaults.connectionTestUrl,
             connectionTestConcurrent = preferences.getInt(KeyConnectionTestConcurrent, defaults.connectionTestConcurrent),
+            connectionTestTimeoutSeconds = preferences.getInt(KeyConnectionTestTimeoutSeconds, defaults.connectionTestTimeoutSeconds),
             observatorySettings = XrayObservatorySettings(
                 leastPingInterval = preferences.getString(KeyObservatoryLeastPingInterval, observatoryDefaults.leastPingInterval) ?: observatoryDefaults.leastPingInterval,
                 leastLoadInterval = preferences.getString(KeyObservatoryLeastLoadInterval, observatoryDefaults.leastLoadInterval) ?: observatoryDefaults.leastLoadInterval,
@@ -220,6 +225,7 @@ internal class AppSettingsPreferences(
             ),
             enableDnsParallelQuery = preferences.getBoolean(KeyEnableDnsParallelQuery, defaults.enableDnsParallelQuery),
             enableDnsServeStale = preferences.getBoolean(KeyEnableDnsServeStale, defaults.enableDnsServeStale),
+            dnsUseSystemHosts = preferences.getBoolean(KeyDnsUseSystemHosts, defaults.dnsUseSystemHosts),
             enableDnsValidateRegion = preferences.getBoolean(KeyEnableDnsValidateRegion, defaults.enableDnsValidateRegion),
             dnsHosts = preferences.getStringList(KeyDnsHosts, defaults.dnsHosts),
             transparentProxyPort = preferences.getString(
@@ -370,6 +376,7 @@ internal class AppSettingsPreferences(
             .putString(KeyLocalProxyUsername, state.localProxyUsername)
             .putString(KeyLocalProxyPassword, state.localProxyPassword)
             .putBoolean(KeyEnableVpnPrivateAddressBypass, state.enableVpnPrivateAddressBypass)
+            .putBoolean(KeyEnableVpnAppBypass, state.enableVpnAppBypass)
             .putBoolean(KeyEnableVpnAppendHttpProxy, state.enableVpnAppendHttpProxy)
             .putBoolean(KeyEnableVpnHevTun, state.enableVpnHevTun)
             .putBoolean(KeyEnableAutoConnect, state.enableAutoConnect)
@@ -408,6 +415,7 @@ internal class AppSettingsPreferences(
             .putString(KeyFragmentInterval, state.fragmentInterval)
             .putString(KeyConnectionTestUrl, state.connectionTestUrl)
             .putInt(KeyConnectionTestConcurrent, state.connectionTestConcurrent)
+            .putInt(KeyConnectionTestTimeoutSeconds, state.connectionTestTimeoutSeconds)
             .putString(KeyObservatoryLeastPingInterval, state.observatorySettings.leastPingInterval)
             .putString(KeyObservatoryLeastLoadInterval, state.observatorySettings.leastLoadInterval)
             .putString(KeyObservatoryLeastLoadMethod, state.observatorySettings.leastLoadMethod)
@@ -425,6 +433,7 @@ internal class AppSettingsPreferences(
             .putBoolean(KeyEnableDirectDnsForProxyServerDomains, state.enableDirectDnsForProxyServerDomains)
             .putBoolean(KeyEnableDnsParallelQuery, state.enableDnsParallelQuery)
             .putBoolean(KeyEnableDnsServeStale, state.enableDnsServeStale)
+            .putBoolean(KeyDnsUseSystemHosts, state.dnsUseSystemHosts)
             .putBoolean(KeyEnableDnsValidateRegion, state.enableDnsValidateRegion)
             .putStringList(KeyDnsHosts, state.dnsHosts)
             .putString(KeyTransparentProxyPort, state.transparentProxyPort)
@@ -618,6 +627,7 @@ private const val KeyLocalProxyListenAllInterfaces = "local_proxy_listen_all_int
 private const val KeyLocalProxyUsername = "local_proxy_username"
 private const val KeyLocalProxyPassword = "local_proxy_password"
 private const val KeyEnableVpnPrivateAddressBypass = "enable_vpn_private_address_bypass"
+private const val KeyEnableVpnAppBypass = "enable_vpn_app_bypass"
 private const val KeyEnableVpnAppendHttpProxy = "enable_vpn_append_http_proxy"
 private const val KeyEnableVpnHevTun = "enable_vpn_hev_tun"
 private const val KeyEnableAutoConnect = "enable_auto_connect"
@@ -665,6 +675,7 @@ private const val KeyDirectDns = "direct_dns"
 private const val KeyDirectDnsDomains = "direct_dns_domains"
 private const val KeyConnectionTestUrl = "connection_test_url"
 private const val KeyConnectionTestConcurrent = "connection_test_concurrent"
+private const val KeyConnectionTestTimeoutSeconds = "connection_test_timeout_seconds"
 private const val KeyObservatoryLeastPingInterval = "observatory_least_ping_interval"
 private const val KeyObservatoryLeastLoadInterval = "observatory_least_load_interval"
 private const val KeyObservatoryLeastLoadMethod = "observatory_least_load_method"
@@ -672,6 +683,7 @@ private const val KeyObservatoryLeastLoadSampling = "observatory_least_load_samp
 private const val KeyObservatoryLeastLoadTimeout = "observatory_least_load_timeout"
 private const val KeyEnableDnsParallelQuery = "enable_dns_parallel_query"
 private const val KeyEnableDnsServeStale = "enable_dns_serve_stale"
+private const val KeyDnsUseSystemHosts = "dns_use_system_hosts"
 private const val KeyEnableDnsValidateRegion = "enable_dns_validate_region"
 private const val KeyEnableDirectDnsForProxyServerDomains = "enable_direct_dns_for_proxy_server_domains"
 private const val KeyDnsHosts = "dns_hosts"

@@ -6,11 +6,14 @@ package features.vless.ui
 import android.annotation.SuppressLint
 import android.app.Activity
 import androidx.annotation.DrawableRes
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -23,6 +26,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.displayCutout
@@ -40,12 +44,19 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.ContainedLoadingIndicator
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FloatingToolbarDefaults
+import androidx.compose.material3.HorizontalFloatingToolbar
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
+import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -75,9 +86,11 @@ import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import app.LocalAppServices
 import app.MainPagerState
+import app.ProjectInfo
 import app.R
 import app.rememberMainPagerState
 import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
 
 private data class VlessDockTab(
     val title: String,
@@ -119,9 +132,18 @@ fun AsteriskVlessMainScreen(
     AsteriskVlessTheme(darkTheme = true) {
         val colors = LocalVlessColors.current
         val services = LocalAppServices.current
-        @Suppress("UNUSED_VARIABLE")
         val controllerState by services.vlessRootController.uiState.collectAsState()
         val batterySaverEnabled = rememberBatterySaverEnabled()
+
+        // Smooth one-shot M3 Expressive launch landing screen (auto-dismisses immediately after warm init)
+        var showLaunchSplash by remember { mutableStateOf(true) }
+        var splashStepLabel by remember { mutableStateOf("Initializing VLESS engine…") }
+        LaunchedEffect(Unit) {
+            delay(280L)
+            splashStepLabel = if (controllerState.isRootMode) "Checking root & kernel…" else "Preparing VPNService…"
+            delay(360L)
+            showLaunchSplash = false
+        }
 
         val view = LocalView.current
         if (!view.isInEditMode) {
@@ -223,10 +245,85 @@ fun AsteriskVlessMainScreen(
                     .widthIn(max = 460.dp)
                     .fillMaxWidth(),
             )
+
+            // Native M3 Expressive Launch Landing / Loading Page (zero cost once dismissed)
+            AnimatedVisibility(
+                visible = showLaunchSplash,
+                exit = fadeOut(tween(260)) + scaleOut(targetScale = 1.04f, animationSpec = tween(260)),
+            ) {
+                M3ExpressiveLaunchSplash(statusText = splashStepLabel)
+            }
         }
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun M3ExpressiveLaunchSplash(
+    statusText: String,
+) {
+    val colors = LocalVlessColors.current
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(colors.background),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(18.dp),
+            modifier = Modifier.padding(horizontal = 32.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(92.dp)
+                    .clip(MaterialShapes.Cookie9Sided.toShape())
+                    .background(colors.primaryContainer),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_ms_verified_user),
+                    contentDescription = "Asterisk",
+                    tint = colors.onPrimaryContainer,
+                    modifier = Modifier.size(44.dp),
+                )
+            }
+
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    text = "Asterisk",
+                    style = MaterialTheme.typography.displaySmall.copy(fontSize = 34.sp),
+                    color = colors.onSurface,
+                )
+                M3StatusPill(
+                    text = "VLESS · v${ProjectInfo.VERSION_NAME}",
+                    containerColor = colors.secondaryContainer,
+                    contentColor = colors.onSecondaryContainer,
+                    mono = true,
+                )
+            }
+
+            Spacer(modifier = Modifier.height(6.dp))
+
+            ContainedLoadingIndicator(
+                modifier = Modifier.size(54.dp),
+                containerColor = colors.surfaceContainerHigh,
+                indicatorColor = colors.connectedEmerald,
+            )
+
+            Text(
+                text = statusText,
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @SuppressLint("UnusedBoxWithConstraintsScope")
 @Composable
 private fun StitchM3NavigationBar(
@@ -244,12 +341,19 @@ private fun StitchM3NavigationBar(
     var dragIndex by remember { mutableFloatStateOf(selectedIndex.toFloat()) }
     var lastHapticSlot by remember { mutableIntStateOf(selectedIndex) }
 
-    Surface(
-        modifier = modifier.height(66.dp),
+    HorizontalFloatingToolbar(
+        expanded = true,
+        modifier = modifier
+            .height(68.dp)
+            .border(1.dp, colors.outlineVariant.copy(alpha = 0.48f), CircleShape),
         shape = CircleShape,
-        color = colors.surfaceContainerHigh,
-        border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.48f)),
-        shadowElevation = 6.dp,
+        colors = FloatingToolbarDefaults.standardFloatingToolbarColors(
+            toolbarContainerColor = colors.surfaceContainerHigh,
+            toolbarContentColor = colors.onSurface,
+        ),
+        contentPadding = PaddingValues(0.dp),
+        expandedShadowElevation = 6.dp,
+        collapsedShadowElevation = 4.dp,
     ) {
         BoxWithConstraints(
             modifier = Modifier
