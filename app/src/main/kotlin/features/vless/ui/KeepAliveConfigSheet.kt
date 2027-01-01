@@ -284,7 +284,7 @@ fun KeepAliveConfigSheet(
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(50))
-                                .background(colors.onSurface)
+                                .background(colors.connectedEmerald)
                                 .tactileClickable {
                                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     keepAlive.pingNow()
@@ -298,13 +298,13 @@ fun KeepAliveConfigSheet(
                                 Icon(
                                     painter = rememberSymbolPainter(MiuixIcons.Symbol.ConnectionSpeed),
                                     contentDescription = null,
-                                    tint = colors.background,
+                                    tint = colors.onConnectedEmerald,
                                     modifier = Modifier.size(13.dp),
                                 )
                                 Text(
                                     text = "Pulse",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = colors.background,
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = colors.onConnectedEmerald,
                                 )
                             }
                         }
@@ -400,11 +400,11 @@ fun KeepAliveConfigSheet(
                                     .weight(1f)
                                     .clip(RoundedCornerShape(14.dp))
                                     .background(
-                                        if (selected) colors.onSurface else colors.surfaceContainer,
+                                        if (selected) colors.primaryContainer else colors.surfaceContainer,
                                     )
                                     .border(
                                         if (selected) 1.dp else 0.8.dp,
-                                        if (selected) colors.onSurface else colors.glassBorder,
+                                        if (selected) colors.connectedEmerald else colors.glassBorder,
                                         RoundedCornerShape(14.dp),
                                     )
                                     .tactileClickable {
@@ -428,14 +428,14 @@ fun KeepAliveConfigSheet(
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 11.5.sp,
                                     ),
-                                    color = if (selected) colors.background else colors.onSurface,
+                                    color = if (selected) colors.onPrimaryContainer else colors.onSurface,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
                                 Text(
                                     text = preset.subtitle,
                                     style = VlessMonoStyle.copy(fontSize = 9.sp),
-                                    color = if (selected) colors.background.copy(alpha = 0.72f) else colors.onSurfaceVariant,
+                                    color = if (selected) colors.onPrimaryContainer.copy(alpha = 0.8f) else colors.onSurfaceVariant,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )

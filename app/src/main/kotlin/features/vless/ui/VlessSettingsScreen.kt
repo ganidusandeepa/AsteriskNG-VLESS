@@ -4,6 +4,7 @@
 package features.vless.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -271,7 +272,8 @@ fun VlessSettingsScreen(
                             .width(segW)
                             .fillMaxHeight()
                             .clip(RoundedCornerShape(14.dp))
-                            .background(colors.onSurface),
+                            .background(colors.primaryContainer)
+                            .border(0.8.dp, colors.connectedEmerald.copy(alpha = 0.45f), RoundedCornerShape(14.dp)),
                     )
                     Row(modifier = Modifier.fillMaxSize()) {
                         engineModes.forEach { (mode, label, _) ->
@@ -305,7 +307,7 @@ fun VlessSettingsScreen(
                                     Icon(
                                         painter = rememberSymbolPainter(MiuixIcons.Symbol.Ok),
                                         contentDescription = null,
-                                        tint = colors.background,
+                                        tint = colors.onPrimaryContainer,
                                         modifier = Modifier.size(13.dp),
                                     )
                                     Spacer(modifier = Modifier.width(4.dp))
@@ -316,7 +318,7 @@ fun VlessSettingsScreen(
                                         fontSize = 12.5.sp,
                                         fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                                     ),
-                                    color = if (selected) colors.background else colors.onSurfaceVariant,
+                                    color = if (selected) colors.onPrimaryContainer else colors.onSurfaceVariant,
                                     maxLines = 1,
                                 )
                             }
@@ -1077,7 +1079,7 @@ fun VlessSettingsScreen(
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(10.dp))
-                                .background(colors.onSurface)
+                                .background(colors.connectedEmerald)
                                 .clickable {
                                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     val saved = ssidState.text.toString().trim()
@@ -1092,8 +1094,8 @@ fun VlessSettingsScreen(
                         ) {
                             Text(
                                 text = "Save",
-                                style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.sp),
-                                color = colors.background,
+                                style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.sp, fontWeight = FontWeight.Bold),
+                                color = colors.onConnectedEmerald,
                             )
                         }
                     }

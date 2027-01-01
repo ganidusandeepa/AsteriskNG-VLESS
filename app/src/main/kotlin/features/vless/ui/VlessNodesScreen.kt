@@ -217,7 +217,7 @@ fun VlessNodesScreen(
                             shape = RoundedCornerShape(50),
                             backdrop = backdrop,
                             blurRadius = 18.dp,
-                            containerColor = colors.onSurface,
+                            containerColor = colors.connectedEmerald,
                             glassAlpha = 1f,
                             borderColor = Color.Transparent,
                             batterySaverEnabled = batterySaverEnabled,
@@ -229,7 +229,7 @@ fun VlessNodesScreen(
                             Text(
                                 text = "+ Import",
                                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                color = colors.background,
+                                color = colors.onConnectedEmerald,
                                 modifier = Modifier.padding(horizontal = 13.dp, vertical = 6.dp),
                             )
                         }

@@ -550,7 +550,8 @@ fun VlessHomeScreen(
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(50))
-                            .background(colors.onSurface)
+                            .background(colors.latencyAmber.copy(alpha = 0.16f))
+                            .border(0.8.dp, colors.latencyAmber.copy(alpha = 0.45f), RoundedCornerShape(50))
                             .clickable {
                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 scope.launch {
@@ -566,7 +567,7 @@ fun VlessHomeScreen(
                         Text(
                             text = "Use VPN Mode",
                             style = VlessMonoStyle.copy(fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold),
-                            color = colors.background,
+                            color = colors.latencyAmber,
                         )
                     }
                 }
@@ -2176,7 +2177,7 @@ private fun MonthlyDataUsageCard(
                         modifier = Modifier
                             .weight(mobileFraction.coerceAtLeast(0.01f))
                             .height(4.dp)
-                            .background(colors.onSurface),
+                            .background(colors.connectedEmerald),
                     )
                 }
                 if (wifiFraction > 0f) {
@@ -2184,7 +2185,7 @@ private fun MonthlyDataUsageCard(
                         modifier = Modifier
                             .weight(wifiFraction.coerceAtLeast(0.01f))
                             .height(4.dp)
-                            .background(colors.onSurfaceVariant.copy(alpha = 0.55f)),
+                            .background(colors.secondary.copy(alpha = 0.72f)),
                     )
                 }
                 if (total <= 0L) {

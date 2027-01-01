@@ -121,66 +121,66 @@ data class AsteriskVlessColors(
 
 private val FlagshipDarkColors = AsteriskVlessColors(
     isDark = true,
-    connectedEmerald = Color(0xFF22C55E),
-    onConnectedEmerald = Color(0xFF000000),
-    rootBlue = Color(0xFFFFFFFF),
-    onRootBlue = Color(0xFF000000),
-    latencyAmber = Color(0xFFF59E0B),
-    onLatencyAmber = Color(0xFF000000),
-    errorRed = Color(0xFFEF4444),
-    onErrorRed = Color(0xFFFFFFFF),
-    background = Color(0xFF000000),
+    connectedEmerald = Color(0xFFAAD0AB),
+    onConnectedEmerald = Color(0xFF27472C),
+    rootBlue = Color(0xFFB9C8DE),
+    onRootBlue = Color(0xFF334153),
+    latencyAmber = Color(0xFFFFB148),
+    onLatencyAmber = Color(0xFF573500),
+    errorRed = Color(0xFFFF716A),
+    onErrorRed = Color(0xFF490005),
+    background = Color(0xFF0C0E10),
     surfaceContainerLowest = Color(0xFF000000),
-    surfaceContainerLow = Color(0xFF0A0A0A),
-    surfaceContainer = Color(0xFF0F0F0F),
-    surfaceContainerHigh = Color(0xFF1C1C1C),
-    surfaceContainerHighest = Color(0xFF242424),
-    onSurface = Color(0xFFFFFFFF),
-    onSurfaceVariant = Color(0xFF8E8E93),
-    outline = Color(0xFF525252),
-    outlineVariant = Color(0xFF262626),
-    glassBorder = Color(0x1EFFFFFF),
-    specularEdge = Color(0x1AFFFFFF),
-    hairlineDivider = Color(0x14FFFFFF),
-    primaryContainer = Color(0xFF0E2918),
-    onPrimaryContainer = Color(0xFF22C55E),
-    secondary = Color(0xFFFFFFFF),
-    secondaryContainer = Color(0xFF1F1F1F),
-    onSecondaryContainer = Color(0xFFFFFFFF),
-    errorContainer = Color(0xFF2D1113),
-    onErrorContainer = Color(0xFFEF4444),
+    surfaceContainerLow = Color(0xFF111416),
+    surfaceContainer = Color(0xFF171A1D),
+    surfaceContainerHigh = Color(0xFF1C2023),
+    surfaceContainerHighest = Color(0xFF22262A),
+    onSurface = Color(0xFFE2E6EB),
+    onSurfaceVariant = Color(0xFFA8ABB0),
+    outline = Color(0xFF72767B),
+    outlineVariant = Color(0xFF44484D),
+    glassBorder = Color(0x8044484D),
+    specularEdge = Color(0x14FFFFFF),
+    hairlineDivider = Color(0x5544484D),
+    primaryContainer = Color(0xFF395A3D),
+    onPrimaryContainer = Color(0xFFC7EDC7),
+    secondary = Color(0xFFB9C8DE),
+    secondaryContainer = Color(0xFF2E3C4E),
+    onSecondaryContainer = Color(0xFFB1C0D6),
+    errorContainer = Color(0xFF491216),
+    onErrorContainer = Color(0xFFFFB3AD),
 )
 
 private val FlagshipLightColors = AsteriskVlessColors(
     isDark = false,
-    connectedEmerald = Color(0xFF16A34A),
-    onConnectedEmerald = Color(0xFFFFFFFF),
-    rootBlue = Color(0xFF000000),
-    onRootBlue = Color(0xFFFFFFFF),
-    latencyAmber = Color(0xFFD97706),
-    onLatencyAmber = Color(0xFFFFFFFF),
-    errorRed = Color(0xFFDC2626),
-    onErrorRed = Color(0xFFFFFFFF),
-    background = Color(0xFFFFFFFF),
+    connectedEmerald = Color(0xFF3C6943),
+    onConnectedEmerald = Color(0xFFE9FFE6),
+    rootBlue = Color(0xFF526073),
+    onRootBlue = Color(0xFFF7F9FF),
+    latencyAmber = Color(0xFF865400),
+    onLatencyAmber = Color(0xFFFFF7F3),
+    errorRed = Color(0xFFBA1B24),
+    onErrorRed = Color(0xFFFFF7F6),
+    background = Color(0xFFF9F9FC),
     surfaceContainerLowest = Color(0xFFFFFFFF),
-    surfaceContainerLow = Color(0xFFFAFAFA),
-    surfaceContainer = Color(0xFFF4F4F5),
-    surfaceContainerHigh = Color(0xFFE4E4E7),
-    surfaceContainerHighest = Color(0xFFD4D4D8),
-    onSurface = Color(0xFF000000),
-    onSurfaceVariant = Color(0xFF52525B),
-    outline = Color(0xFFA1A1AA),
-    outlineVariant = Color(0xFFD4D4D8),
-    glassBorder = Color(0x1A000000),
+    surfaceContainerLow = Color(0xFFF2F3F7),
+    surfaceContainer = Color(0xFFECEEF2),
+    surfaceContainerHigh = Color(0xFFE6E8ED),
+    surfaceContainerHighest = Color(0xFFDFE3E8),
+    onSurface = Color(0xFF2F3337),
+    onSurfaceVariant = Color(0xFF5B5F64),
+    outline = Color(0xFF777B80),
+    outlineVariant = Color(0xFFAFB2B7),
+    glassBorder = Color(0x40AFB2B7),
     specularEdge = Color(0x00FFFFFF),
-    hairlineDivider = Color(0x14000000),
-    primaryContainer = Color(0xFFDCFCE7),
-    onPrimaryContainer = Color(0xFF15803D),
-    secondary = Color(0xFF000000),
-    secondaryContainer = Color(0xFFE4E4E7),
-    onSecondaryContainer = Color(0xFF000000),
-    errorContainer = Color(0xFFFEE2E2),
-    onErrorContainer = Color(0xFFB91C1C),
+    hairlineDivider = Color(0x33AFB2B7),
+    primaryContainer = Color(0xFFBDEFBF),
+    onPrimaryContainer = Color(0xFF2F5B37),
+    secondary = Color(0xFF526073),
+    secondaryContainer = Color(0xFFD4E4FA),
+    onSecondaryContainer = Color(0xFF445365),
+    errorContainer = Color(0xFFFFDAD6),
+    onErrorContainer = Color(0xFF570007),
 )
 
 private val FlagshipDarkMaterialScheme = darkColorScheme(
@@ -630,25 +630,31 @@ fun AppleCapsuleSwitch(
                 }
                 .size(32.dp)
                 .clip(CircleShape)
-                .background(if (isConnecting) colors.background else Color.White),
+                .background(
+                    when {
+                        isConnecting -> colors.background
+                        checked -> colors.onConnectedEmerald
+                        else -> colors.outline
+                    },
+                ),
             contentAlignment = Alignment.Center,
         ) {
             when {
                 isConnecting -> CircularProgressIndicator(
                     modifier = Modifier.size(16.dp),
-                    color = colors.onSurface,
+                    color = colors.connectedEmerald,
                     strokeWidth = 2.dp,
                 )
                 checked -> Icon(
                     painter = rememberSymbolPainter(MiuixIcons.Symbol.Ok),
                     contentDescription = "Connected",
-                    tint = Color(0xFF16A34A),
+                    tint = colors.onPrimaryContainer,
                     modifier = Modifier.size(15.dp),
                 )
                 else -> Icon(
                     painter = rememberSymbolPainter(MiuixIcons.Symbol.Power),
                     contentDescription = "Disconnected",
-                    tint = Color(0xFF525252),
+                    tint = colors.surfaceContainerLow,
                     modifier = Modifier.size(15.dp),
                 )
             }
@@ -657,7 +663,7 @@ fun AppleCapsuleSwitch(
 }
 
 /**
- * Material 3 Expressive switch (checkmark inside checked thumb) styled for pure AMOLED.
+ * Material 3 Expressive switch (checkmark inside checked thumb) matching Stitch 8608726843549178542.
  */
 @Composable
 fun VlessM3Switch(
@@ -711,14 +717,14 @@ fun VlessM3Switch(
                 }
                 .size(thumbSize)
                 .clip(CircleShape)
-                .background(if (checked) Color.White else colors.onSurfaceVariant),
+                .background(if (checked) colors.onConnectedEmerald else colors.outline),
             contentAlignment = Alignment.Center,
         ) {
             if (checked) {
                 Icon(
                     painter = rememberSymbolPainter(MiuixIcons.Symbol.Ok),
                     contentDescription = null,
-                    tint = Color(0xFF16A34A),
+                    tint = colors.onPrimaryContainer,
                     modifier = Modifier.size(13.dp),
                 )
             }

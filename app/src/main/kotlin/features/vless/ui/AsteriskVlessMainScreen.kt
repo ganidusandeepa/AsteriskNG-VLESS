@@ -361,12 +361,12 @@ private fun MovingLiquidGlassDock(
             .clip(dockShape)
             .then(outerBlurModifier)
             .background(
-                if (colors.isDark) Color(0xE0111111) else Color(0xF0FFFFFF),
+                colors.surfaceContainerHigh.copy(alpha = 0.94f),
                 dockShape,
             )
             .border(
                 width = 0.8.dp,
-                color = if (colors.isDark) Color(0x28FFFFFF) else Color(0x1F000000),
+                color = colors.outlineVariant.copy(alpha = 0.55f),
                 shape = dockShape,
             ),
     ) {
@@ -484,20 +484,12 @@ private fun MovingLiquidGlassDock(
                     .clip(lensShape)
                     .then(lensRefractionModifier)
                     .background(
-                        if (colors.isDark) {
-                            Color.White.copy(alpha = 0.13f + 0.05f * dragLift)
-                        } else {
-                            Color.Black.copy(alpha = 0.08f + 0.04f * dragLift)
-                        },
+                        colors.secondaryContainer.copy(alpha = 0.88f + 0.08f * dragLift),
                         lensShape,
                     )
                     .border(
                         width = 0.75.dp,
-                        color = if (colors.isDark) {
-                            Color.White.copy(alpha = 0.18f + 0.10f * dragLift)
-                        } else {
-                            Color.Black.copy(alpha = 0.11f + 0.06f * dragLift)
-                        },
+                        color = colors.outlineVariant.copy(alpha = 0.45f + 0.2f * dragLift),
                         shape = lensShape,
                     ),
             )
@@ -507,8 +499,7 @@ private fun MovingLiquidGlassDock(
                     val isSelected = index == activeSlot
                     val tintColor by animateColorAsState(
                         targetValue = when {
-                            isSelected && colors.isDark -> Color.White
-                            isSelected -> colors.onSurface
+                            isSelected -> colors.onSecondaryContainer
                             else -> colors.onSurfaceVariant
                         },
                         animationSpec = tween(140),
