@@ -1,6 +1,9 @@
 # AsteriskNG VLESS (`arm64-v8a`)
 
 Root-first VLESS Android client based on AsteriskNG (**full source code on the [`main`](../../tree/main) branch**), featuring:
+- **Material 3 Expressive Dark UI (Stitch `8608726843549178542`)**
+  - Tonal dark surfaces (`#0C0E10` → `#111416` → `#171A1D` → `#1C2023` → `#22262A`), sage-emerald `#AAD0AB` / `#395A3D` primary, slate `#B9C8DE` / `#2E3C4E` secondary, amber `#FFB148`, coral `#FF716A`
+  - Custom `VlessM3Switch` & updated `AppleCapsuleSwitch` with dark forest thumbs + checkmarks, sage gradient `ThroughputSparkline`, sage-tinted active carrier presets (`Hutch LK`), and slate segmented controls while keeping `0 FPS` idle connected state
 - **Keep-Alive Mobile Data Auto-Stop / Auto-Start**
   - **Auto-Stop on Mobile Data Off:** stops keep-alive automatically (2s debounce for tower/SIM handoffs) when mobile data disconnects
   - **Auto-Start on Mobile Data On:** starts keep-alive automatically when mobile data connects (both toggles available in **Keep-Alive Sheet** and **Settings → Mobile Keep-Alive**)
@@ -59,8 +62,8 @@ Root-first VLESS Android client based on AsteriskNG (**full source code on the [
 - **R8-minified, resource-shrunk `arm64-v8a` release build** (signed with debug keystore for direct Android install)
 
 ## Download & Install
-- **APK:** [`AsteriskNG-arm64-v8a-release.apk`](./AsteriskNG-arm64-v8a-release.apk) (`arm64-v8a` only, `24.89 MiB` / `26,096,074` bytes)
-- **SHA-256:** `41a1883e48774c53b1a940cf0381ef75b859f890f05e9dcec5ab9c8d7baa8c56`
+- **APK:** [`AsteriskNG-arm64-v8a-release.apk`](./AsteriskNG-arm64-v8a-release.apk) (`arm64-v8a` only, `24.89 MiB` / `26,095,886` bytes)
+- **SHA-256:** `6fa446336f1277f817f32fd4e8d6244ddc5863a8df4fa836627c234046da1876`
 - **Source Code:** [`main` branch](../../tree/main)
 - **Tests / Lint:** 17/17 Rust tests, 71/71 Android unit tests (18 suites), 0 lint errors (16 warnings, 1 note)
 
