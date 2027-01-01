@@ -78,6 +78,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
 import top.yukonga.miuix.kmp.blur.Backdrop
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.Ok
@@ -120,66 +121,66 @@ data class AsteriskVlessColors(
 
 private val FlagshipDarkColors = AsteriskVlessColors(
     isDark = true,
-    connectedEmerald = Color(0xFFAAD0AB),
-    onConnectedEmerald = Color(0xFF27472C),
-    rootBlue = Color(0xFFB9C8DE),
-    onRootBlue = Color(0xFF334153),
-    latencyAmber = Color(0xFFFFB148),
-    onLatencyAmber = Color(0xFF573500),
-    errorRed = Color(0xFFFF716A),
-    onErrorRed = Color(0xFF490005),
-    background = Color(0xFF0C0E10),
+    connectedEmerald = Color(0xFF22C55E),
+    onConnectedEmerald = Color(0xFF000000),
+    rootBlue = Color(0xFFFFFFFF),
+    onRootBlue = Color(0xFF000000),
+    latencyAmber = Color(0xFFF59E0B),
+    onLatencyAmber = Color(0xFF000000),
+    errorRed = Color(0xFFEF4444),
+    onErrorRed = Color(0xFFFFFFFF),
+    background = Color(0xFF000000),
     surfaceContainerLowest = Color(0xFF000000),
-    surfaceContainerLow = Color(0xFF111416),
-    surfaceContainer = Color(0xFF171A1D),
-    surfaceContainerHigh = Color(0xFF1C2023),
-    surfaceContainerHighest = Color(0xFF22262A),
-    onSurface = Color(0xFFE2E6EB),
-    onSurfaceVariant = Color(0xFFA8ABB0),
-    outline = Color(0xFF72767B),
-    outlineVariant = Color(0xFF44484D),
-    glassBorder = Color(0x2872767B),
-    specularEdge = Color(0x16FFFFFF),
-    hairlineDivider = Color(0x2244484D),
-    primaryContainer = Color(0xFF395A3D),
-    onPrimaryContainer = Color(0xFFC7EDC7),
-    secondary = Color(0xFFB9C8DE),
-    secondaryContainer = Color(0xFF2E3C4E),
-    onSecondaryContainer = Color(0xFFB1C0D6),
-    errorContainer = Color(0xFF491216),
-    onErrorContainer = Color(0xFFFFB3AD),
+    surfaceContainerLow = Color(0xFF0A0A0A),
+    surfaceContainer = Color(0xFF0F0F0F),
+    surfaceContainerHigh = Color(0xFF1C1C1C),
+    surfaceContainerHighest = Color(0xFF242424),
+    onSurface = Color(0xFFFFFFFF),
+    onSurfaceVariant = Color(0xFF8E8E93),
+    outline = Color(0xFF525252),
+    outlineVariant = Color(0xFF262626),
+    glassBorder = Color(0x1EFFFFFF),
+    specularEdge = Color(0x1AFFFFFF),
+    hairlineDivider = Color(0x14FFFFFF),
+    primaryContainer = Color(0xFF0E2918),
+    onPrimaryContainer = Color(0xFF22C55E),
+    secondary = Color(0xFFFFFFFF),
+    secondaryContainer = Color(0xFF1F1F1F),
+    onSecondaryContainer = Color(0xFFFFFFFF),
+    errorContainer = Color(0xFF2D1113),
+    onErrorContainer = Color(0xFFEF4444),
 )
 
 private val FlagshipLightColors = AsteriskVlessColors(
     isDark = false,
-    connectedEmerald = Color(0xFF3C6943),
-    onConnectedEmerald = Color(0xFFE9FFE6),
-    rootBlue = Color(0xFF526073),
-    onRootBlue = Color(0xFFF7F9FF),
-    latencyAmber = Color(0xFF865400),
-    onLatencyAmber = Color(0xFFFFF7F3),
-    errorRed = Color(0xFFBA1B24),
-    onErrorRed = Color(0xFFFFF7F6),
-    background = Color(0xFFF9F9FC),
+    connectedEmerald = Color(0xFF16A34A),
+    onConnectedEmerald = Color(0xFFFFFFFF),
+    rootBlue = Color(0xFF000000),
+    onRootBlue = Color(0xFFFFFFFF),
+    latencyAmber = Color(0xFFD97706),
+    onLatencyAmber = Color(0xFFFFFFFF),
+    errorRed = Color(0xFFDC2626),
+    onErrorRed = Color(0xFFFFFFFF),
+    background = Color(0xFFFFFFFF),
     surfaceContainerLowest = Color(0xFFFFFFFF),
-    surfaceContainerLow = Color(0xFFF2F3F7),
-    surfaceContainer = Color(0xFFECEEF2),
-    surfaceContainerHigh = Color(0xFFE6E8ED),
-    surfaceContainerHighest = Color(0xFFDFE3E8),
-    onSurface = Color(0xFF2F3337),
-    onSurfaceVariant = Color(0xFF5B5F64),
-    outline = Color(0xFF777B80),
-    outlineVariant = Color(0xFFAFB2B7),
-    glassBorder = Color(0x24777B80),
+    surfaceContainerLow = Color(0xFFFAFAFA),
+    surfaceContainer = Color(0xFFF4F4F5),
+    surfaceContainerHigh = Color(0xFFE4E4E7),
+    surfaceContainerHighest = Color(0xFFD4D4D8),
+    onSurface = Color(0xFF000000),
+    onSurfaceVariant = Color(0xFF52525B),
+    outline = Color(0xFFA1A1AA),
+    outlineVariant = Color(0xFFD4D4D8),
+    glassBorder = Color(0x1A000000),
     specularEdge = Color(0x00FFFFFF),
-    hairlineDivider = Color(0x1A000000),
-    primaryContainer = Color(0xFFBDEFBF),
-    onPrimaryContainer = Color(0xFF2F5B37),
-    secondary = Color(0xFF526073),
-    secondaryContainer = Color(0xFFD4E4FA),
-    onSecondaryContainer = Color(0xFF445365),
-    errorContainer = Color(0xFFFFDAD6),
-    onErrorContainer = Color(0xFF570007),
+    hairlineDivider = Color(0x14000000),
+    primaryContainer = Color(0xFFDCFCE7),
+    onPrimaryContainer = Color(0xFF15803D),
+    secondary = Color(0xFF000000),
+    secondaryContainer = Color(0xFFE4E4E7),
+    onSecondaryContainer = Color(0xFF000000),
+    errorContainer = Color(0xFFFEE2E2),
+    onErrorContainer = Color(0xFFB91C1C),
 )
 
 private val FlagshipDarkMaterialScheme = darkColorScheme(
@@ -629,31 +630,25 @@ fun AppleCapsuleSwitch(
                 }
                 .size(32.dp)
                 .clip(CircleShape)
-                .background(
-                    when {
-                        isConnecting -> colors.background
-                        checked -> colors.onConnectedEmerald
-                        else -> colors.outline
-                    },
-                ),
+                .background(if (isConnecting) colors.background else Color.White),
             contentAlignment = Alignment.Center,
         ) {
             when {
                 isConnecting -> CircularProgressIndicator(
                     modifier = Modifier.size(16.dp),
-                    color = colors.connectedEmerald,
+                    color = colors.onSurface,
                     strokeWidth = 2.dp,
                 )
                 checked -> Icon(
                     painter = rememberSymbolPainter(MiuixIcons.Symbol.Ok),
                     contentDescription = "Connected",
-                    tint = colors.onPrimaryContainer,
+                    tint = Color(0xFF16A34A),
                     modifier = Modifier.size(15.dp),
                 )
                 else -> Icon(
                     painter = rememberSymbolPainter(MiuixIcons.Symbol.Power),
                     contentDescription = "Disconnected",
-                    tint = colors.surfaceContainerLow,
+                    tint = Color(0xFF525252),
                     modifier = Modifier.size(15.dp),
                 )
             }
@@ -662,7 +657,7 @@ fun AppleCapsuleSwitch(
 }
 
 /**
- * Material 3 Expressive switch matching the updated Stitch design (sage track, dark thumb + checkmark).
+ * Material 3 Expressive switch (checkmark inside checked thumb) styled for pure AMOLED.
  */
 @Composable
 fun VlessM3Switch(
@@ -679,12 +674,16 @@ fun VlessM3Switch(
     )
     val thumbProgress by animateFloatAsState(
         targetValue = if (checked) 1f else 0f,
-        animationSpec = spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMedium),
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMedium),
         label = "m3-switch-progress",
     )
     val travelPx = with(density) { 20.dp.toPx() }
-    val thumbSize = if (checked) 24.dp else 18.dp
-    val thumbOffsetY = if (checked) 0.dp else 3.dp
+    val thumbSize by androidx.compose.animation.core.animateDpAsState(
+        targetValue = if (checked) 24.dp else 18.dp,
+        animationSpec = spring(dampingRatio = 0.75f, stiffness = Spring.StiffnessMedium),
+        label = "m3-switch-thumb",
+    )
+    val thumbOffsetY = (24.dp - thumbSize) / 2f
 
     Box(
         modifier = modifier
@@ -707,22 +706,54 @@ fun VlessM3Switch(
         Box(
             modifier = Modifier
                 .graphicsLayer {
-                    translationX = travelPx * thumbProgress + if (checked) 0f else 3f
+                    translationX = travelPx * thumbProgress + if (checked) 0f else with(density) { 3.dp.toPx() }
                     translationY = with(density) { thumbOffsetY.toPx() }
                 }
                 .size(thumbSize)
                 .clip(CircleShape)
-                .background(if (checked) colors.onConnectedEmerald else colors.outline),
+                .background(if (checked) Color.White else colors.onSurfaceVariant),
             contentAlignment = Alignment.Center,
         ) {
             if (checked) {
                 Icon(
                     painter = rememberSymbolPainter(MiuixIcons.Symbol.Ok),
                     contentDescription = null,
-                    tint = colors.onPrimaryContainer,
+                    tint = Color(0xFF16A34A),
                     modifier = Modifier.size(13.dp),
                 )
             }
+        }
+    }
+}
+
+/**
+ * One-shot Material 3 Expressive staggered entrance (fade + slideY + spring scale).
+ * Settles immediately to 0 FPS idle once complete (zero ongoing GPU/battery cost).
+ */
+fun Modifier.m3StaggerEnter(
+    index: Int,
+    batterySaverEnabled: Boolean = false,
+): Modifier = composed {
+    if (batterySaverEnabled) return@composed this
+    val progress = remember { Animatable(0f) }
+    LaunchedEffect(Unit) {
+        val staggerMs = (index.coerceIn(0, 8) * 38L)
+        if (staggerMs > 0L) delay(staggerMs)
+        progress.animateTo(
+            targetValue = 1f,
+            animationSpec = spring(dampingRatio = 0.78f, stiffness = 360f),
+        )
+    }
+    val p = progress.value
+    if (p >= 0.999f) {
+        this
+    } else {
+        graphicsLayer {
+            alpha = p.coerceIn(0f, 1f)
+            translationY = (1f - p) * 14.dp.toPx()
+            val s = 0.975f + 0.025f * p
+            scaleX = s
+            scaleY = s
         }
     }
 }

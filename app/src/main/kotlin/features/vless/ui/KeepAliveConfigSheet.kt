@@ -80,7 +80,12 @@ import engine.keepalive.formatKeepAliveSpeed
 import engine.keepalive.normalizeKeepAliveTargetInput
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.symbol.Activity
 import top.yukonga.miuix.kmp.icon.symbol.ConnectionSpeed
+import top.yukonga.miuix.kmp.icon.symbol.GlobalVpn
+import top.yukonga.miuix.kmp.icon.symbol.Power
+import top.yukonga.miuix.kmp.icon.symbol.Sleep
+import top.yukonga.miuix.kmp.symbol.VariableSymbol
 import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -371,54 +376,73 @@ fun KeepAliveConfigSheet(
                 }
             }
 
-            // Carrier Quick Presets (One-Tap Target + Interval + Burst)
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            // Carrier Quick Presets (Stitch 3-Column Horizontal Grid)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .m3StaggerEnter(1),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 Text(
                     text = "CARRIER PRESETS",
                     style = MaterialTheme.typography.labelMedium.copy(fontSize = 10.5.sp),
                     color = colors.onSurfaceVariant,
                 )
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    KeepAliveQuickPresets.forEach { preset ->
-                        val selected = preset.matches(config)
-                        Column(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(
-                                    if (selected) colors.primaryContainer else colors.surfaceContainer,
-                                )
-                                .border(
-                                    if (selected) 1.dp else 0.8.dp,
-                                    if (selected) colors.connectedEmerald else colors.glassBorder,
-                                    RoundedCornerShape(14.dp),
-                                )
-                                .tactileClickable {
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    customHostDraft = preset.customHost
-                                    customIntervalDraft = preset.intervalSeconds.toString()
-                                    keepAlive.applyPreset(preset)
-                                    scope.launch {
-                                        services.tipNotifier.show(
-                                            "Applied ${preset.label} preset (${preset.intervalSeconds}s · ${preset.pulseMode.shortLabel})",
-                                        )
+                KeepAliveQuickPresets.chunked(3).forEach { rowPresets ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        rowPresets.forEach { preset ->
+                            val selected = preset.matches(config)
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(
+                                        if (selected) colors.onSurface else colors.surfaceContainer,
+                                    )
+                                    .border(
+                                        if (selected) 1.dp else 0.8.dp,
+                                        if (selected) colors.onSurface else colors.glassBorder,
+                                        RoundedCornerShape(14.dp),
+                                    )
+                                    .tactileClickable {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        customHostDraft = preset.customHost
+                                        customIntervalDraft = preset.intervalSeconds.toString()
+                                        keepAlive.applyPreset(preset)
+                                        scope.launch {
+                                            services.tipNotifier.show(
+                                                "Applied ${preset.label} preset (${preset.intervalSeconds}s · ${preset.pulseMode.shortLabel})",
+                                            )
+                                        }
                                     }
-                                }
-                                .padding(horizontal = 13.dp, vertical = 9.dp),
-                            verticalArrangement = Arrangement.spacedBy(2.dp),
-                        ) {
-                            Text(
-                                text = preset.label,
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                color = if (selected) colors.onPrimaryContainer else colors.onSurface,
-                            )
-                            Text(
-                                text = preset.subtitle,
-                                style = VlessMonoStyle.copy(fontSize = 10.sp),
-                                color = if (selected) colors.onPrimaryContainer.copy(alpha = 0.8f) else colors.onSurfaceVariant,
-                            )
+                                    .padding(horizontal = 8.dp, vertical = 10.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                Text(
+                                    text = preset.label,
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 11.5.sp,
+                                    ),
+                                    color = if (selected) colors.background else colors.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = preset.subtitle,
+                                    style = VlessMonoStyle.copy(fontSize = 9.sp),
+                                    color = if (selected) colors.background.copy(alpha = 0.72f) else colors.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                        repeat(3 - rowPresets.size) {
+                            Spacer(modifier = Modifier.weight(1f))
                         }
                     }
                 }
@@ -631,10 +655,11 @@ fun KeepAliveConfigSheet(
                 }
             }
 
-            // Separate Cellular & Screen-Off Battery Policy Switches
+            // Separate Cellular & Screen-Off Battery Policy Switches (with Stitch icon badges)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .m3StaggerEnter(2)
                     .clip(RoundedCornerShape(18.dp))
                     .background(colors.surfaceContainer)
                     .border(0.7.dp, colors.glassBorder, RoundedCornerShape(18.dp)),
@@ -645,7 +670,9 @@ fun KeepAliveConfigSheet(
                         .clickable { keepAlive.setCellularOnly(!config.cellularOnly) }
                         .padding(horizontal = 14.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
+                    KeepAliveRuleBadge(MiuixIcons.Symbol.GlobalVpn, colors.onSurfaceVariant)
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
                             text = "Mobile Data Only",
@@ -678,7 +705,9 @@ fun KeepAliveConfigSheet(
                         .clickable { keepAlive.setScreenOffBackoff(!config.screenOffBackoff) }
                         .padding(horizontal = 14.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
+                    KeepAliveRuleBadge(MiuixIcons.Symbol.Sleep, colors.onSurfaceVariant)
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
                             text = "Screen-Off Low-Power Backoff",
@@ -711,7 +740,9 @@ fun KeepAliveConfigSheet(
                         .clickable { keepAlive.setAutoStopOnMobileDisconnect(!config.autoStopOnMobileDisconnect) }
                         .padding(horizontal = 14.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
+                    KeepAliveRuleBadge(MiuixIcons.Symbol.Power, colors.errorRed)
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
                             text = "Auto-Stop on Mobile Data Off",
@@ -744,7 +775,9 @@ fun KeepAliveConfigSheet(
                         .clickable { keepAlive.setAutoStartOnMobileConnect(!config.autoStartOnMobileConnect) }
                         .padding(horizontal = 14.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
+                    KeepAliveRuleBadge(MiuixIcons.Symbol.Activity, colors.connectedEmerald)
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
                             text = "Auto-Start on Mobile Data On",
@@ -871,6 +904,27 @@ private fun KeepAliveStabilityBars(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun KeepAliveRuleBadge(
+    symbol: VariableSymbol,
+    tint: Color,
+) {
+    Box(
+        modifier = Modifier
+            .size(30.dp)
+            .clip(RoundedCornerShape(9.dp))
+            .background(tint.copy(alpha = 0.14f)),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            painter = rememberSymbolPainter(symbol),
+            contentDescription = null,
+            tint = tint,
+            modifier = Modifier.size(15.dp),
+        )
     }
 }
 

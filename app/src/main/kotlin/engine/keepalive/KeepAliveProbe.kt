@@ -65,9 +65,12 @@ internal object KeepAliveProbe {
             first
         }
 
-        if (isCustom && (finalOutcome.httpCode == 403 || finalOutcome.httpCode == 405) && finalOutcome.latencyMs != null) {
+        val isAcceptedWaf = isCustom && (finalOutcome.httpCode == 403 || finalOutcome.httpCode == 405)
+        val isAcceptedHutch404 = isCustom && isHutch && finalOutcome.httpCode == 404
+        if ((isAcceptedWaf || isAcceptedHutch404) && finalOutcome.latencyMs != null) {
+            val tag = if (isAcceptedHutch404) " (Live)" else " (WAF)"
             finalOutcome.copy(
-                method = "${finalOutcome.method} (WAF)",
+                method = "${finalOutcome.method}$tag",
                 error = null,
             )
         } else {

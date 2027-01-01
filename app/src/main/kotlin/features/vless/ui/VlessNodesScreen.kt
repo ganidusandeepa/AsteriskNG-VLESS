@@ -9,6 +9,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -102,6 +103,7 @@ import top.yukonga.miuix.kmp.icon.symbol.Paste
 import top.yukonga.miuix.kmp.icon.symbol.Scan
 import top.yukonga.miuix.kmp.icon.symbol.Search
 import top.yukonga.miuix.kmp.icon.symbol.SearchBoxClear
+import top.yukonga.miuix.kmp.icon.symbol.Share
 import top.yukonga.miuix.kmp.symbol.VariableSymbol
 import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import ui.clipboard.getPlainText
@@ -215,9 +217,9 @@ fun VlessNodesScreen(
                             shape = RoundedCornerShape(50),
                             backdrop = backdrop,
                             blurRadius = 18.dp,
-                            containerColor = colors.connectedEmerald.copy(alpha = 0.16f),
-                            glassAlpha = 0.80f,
-                            borderColor = colors.connectedEmerald.copy(alpha = 0.34f),
+                            containerColor = colors.onSurface,
+                            glassAlpha = 1f,
+                            borderColor = Color.Transparent,
                             batterySaverEnabled = batterySaverEnabled,
                             modifier = Modifier.tactileClickable {
                                 importUriDraft = ""
@@ -226,9 +228,9 @@ fun VlessNodesScreen(
                         ) {
                             Text(
                                 text = "+ Import",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = colors.connectedEmerald,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                color = colors.background,
+                                modifier = Modifier.padding(horizontal = 13.dp, vertical = 6.dp),
                             )
                         }
                     }
@@ -1158,56 +1160,72 @@ private fun VlessGroupedNodeRow(
 
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                     modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(colors.surfaceContainerHigh)
                         .clickable(onClick = onEdit)
-                        .padding(horizontal = 4.dp, vertical = 2.dp),
+                        .padding(horizontal = 8.dp, vertical = 4.5.dp),
                 ) {
                     Icon(
                         painter = rememberSymbolPainter(MiuixIcons.Symbol.Edit),
                         contentDescription = "Edit node",
-                        tint = colors.outline,
-                        modifier = Modifier.size(13.dp),
+                        tint = colors.onSurfaceVariant,
+                        modifier = Modifier.size(12.dp),
                     )
                     Text(
                         text = "Edit",
-                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
-                        color = colors.outline,
+                        style = MaterialTheme.typography.labelMedium.copy(fontSize = 10.sp),
+                        color = colors.onSurfaceVariant,
                     )
                 }
 
-                Box(
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                     modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(colors.surfaceContainerHigh)
                         .clickable(onClick = onShare)
-                        .padding(horizontal = 4.dp, vertical = 2.dp),
-                    contentAlignment = Alignment.Center,
+                        .padding(horizontal = 8.dp, vertical = 4.5.dp),
                 ) {
                     Icon(
-                        painter = rememberSymbolPainter(MiuixIcons.Symbol.Copy),
+                        painter = rememberSymbolPainter(MiuixIcons.Symbol.Share),
                         contentDescription = "Share or QR",
-                        tint = colors.onSurfaceVariant,
-                        modifier = Modifier.size(13.5.dp),
+                        tint = colors.onSurface,
+                        modifier = Modifier.size(12.dp),
+                    )
+                    Text(
+                        text = "QR",
+                        style = MaterialTheme.typography.labelMedium.copy(fontSize = 10.sp),
+                        color = colors.onSurface,
                     )
                 }
 
-                Box(
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                     modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(colors.errorRed.copy(alpha = 0.12f))
+                        .border(0.7.dp, colors.errorRed.copy(alpha = 0.40f), RoundedCornerShape(8.dp))
                         .clickable(onClick = onDelete)
-                        .padding(horizontal = 4.dp, vertical = 2.dp),
-                    contentAlignment = Alignment.Center,
+                        .padding(horizontal = 8.dp, vertical = 4.5.dp),
                 ) {
                     Icon(
                         painter = rememberSymbolPainter(MiuixIcons.Symbol.Delete),
                         contentDescription = "Delete node",
-                        tint = colors.errorRed.copy(alpha = 0.85f),
-                        modifier = Modifier.size(13.5.dp),
+                        tint = colors.errorRed,
+                        modifier = Modifier.size(12.dp),
+                    )
+                    Text(
+                        text = "Delete",
+                        style = MaterialTheme.typography.labelMedium.copy(fontSize = 10.sp),
+                        color = colors.errorRed,
                     )
                 }
             }

@@ -1568,7 +1568,7 @@ impl ReusablePulseClient {
             }
         }
 
-        if !is_keepalive_status_ok(res.status_code, is_custom) {
+        if !is_keepalive_status_ok_for_target(res.status_code, is_custom, is_hutch) {
             self.clear();
             return Err(format!("HTTP {} from {}", res.status_code, ep.display_host));
         }
@@ -2243,7 +2243,7 @@ fn resolve_endpoints(
                 4096,
                 Duration::from_secs(4),
             ) {
-                Ok((r, _)) if is_keepalive_status_ok(r.status_code, is_custom) => {
+                Ok((r, _)) if is_keepalive_status_ok_for_target(r.status_code, is_custom, is_hutch) => {
                     scored.push((r.ttfb_ms, ep))
                 }
                 _ => others.push(ep),
@@ -2260,6 +2260,10 @@ fn resolve_endpoints(
 
 fn is_keepalive_status_ok(status_code: u16, is_custom: bool) -> bool {
     (200..=399).contains(&status_code) || (is_custom && matches!(status_code, 403 | 405))
+}
+
+fn is_keepalive_status_ok_for_target(status_code: u16, is_custom: bool, is_hutch: bool) -> bool {
+    is_keepalive_status_ok(status_code, is_custom) || (is_custom && is_hutch && status_code == 404)
 }
 
 fn execute_pulse(
@@ -2328,7 +2332,7 @@ fn execute_pulse(
         }
     }
 
-    if !is_keepalive_status_ok(res.status_code, is_custom) {
+    if !is_keepalive_status_ok_for_target(res.status_code, is_custom, is_hutch) {
         return Err(format!("HTTP {} from {}", res.status_code, ep.display_host));
     }
 
@@ -2944,7 +2948,13 @@ fn main() {
                 status.http_code = code;
                 status.iface = used_iface.clone();
                 let reuse_tag = if reused { " Reused" } else { "" };
-                let waf_tag = if code == 403 || code == 405 { " WAF" } else { "" };
+                let waf_tag = if code == 403 || code == 405 {
+                    " WAF"
+                } else if code == 404 {
+                    " Live"
+                } else {
+                    ""
+                };
                 status.method = format!(
                     "Rust {} {}{}{} [{}]",
                     ep.source, scheme_label, waf_tag, reuse_tag, used_iface
@@ -3261,6 +3271,10 @@ v4-rmnet_data1\t00000000\t00000000\t0001\t0\t0\t0\t00000000\t0\t0\t0\n";
         assert!(!is_keepalive_status_ok(403, false));
         assert!(!is_keepalive_status_ok(500, true));
         assert!(!is_keepalive_status_ok(404, true));
+        assert!(is_keepalive_status_ok_for_target(404, true, true));
+        assert!(!is_keepalive_status_ok_for_target(404, true, false));
+        assert!(!is_keepalive_status_ok_for_target(404, false, true));
+        assert!(!is_keepalive_status_ok_for_target(500, true, true));
     }
 
     #[test]

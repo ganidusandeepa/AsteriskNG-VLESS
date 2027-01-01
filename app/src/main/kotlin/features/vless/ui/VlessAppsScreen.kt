@@ -534,15 +534,14 @@ private fun AppleSegmentedModeControl(
                 .width(tabWidth)
                 .fillMaxHeight()
                 .clip(RoundedCornerShape(11.dp))
-                .background(colors.secondaryContainer)
-                .border(0.7.dp, colors.outlineVariant.copy(alpha = 0.55f), RoundedCornerShape(11.dp)),
+                .background(colors.onSurface),
         )
 
         Row(modifier = Modifier.fillMaxSize()) {
             SplitModeTabs.forEach { tab ->
                 val isSelected = tab.mode == selectedMode
                 val labelColor by animateColorAsState(
-                    targetValue = if (isSelected) colors.onSurface else colors.onSurfaceVariant,
+                    targetValue = if (isSelected) colors.background else colors.onSurfaceVariant,
                     animationSpec = tween(150),
                     label = "seg-label-color",
                 )

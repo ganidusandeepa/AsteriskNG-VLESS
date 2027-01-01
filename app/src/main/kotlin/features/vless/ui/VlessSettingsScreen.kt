@@ -90,13 +90,27 @@ import top.yukonga.miuix.kmp.icon.symbol.BatteryPowerSavingMode
 import top.yukonga.miuix.kmp.icon.symbol.ChevronForward
 import top.yukonga.miuix.kmp.icon.symbol.ConnectionSpeed
 import top.yukonga.miuix.kmp.icon.symbol.GlobalVpn
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
+import top.yukonga.miuix.kmp.icon.symbol.ConvertFile
 import top.yukonga.miuix.kmp.icon.symbol.GridView
 import top.yukonga.miuix.kmp.icon.symbol.Info
+import top.yukonga.miuix.kmp.icon.symbol.MindMap
 import top.yukonga.miuix.kmp.icon.symbol.Ok
 import top.yukonga.miuix.kmp.icon.symbol.Power
 import top.yukonga.miuix.kmp.icon.symbol.Refresh
+import top.yukonga.miuix.kmp.icon.symbol.Replace
+import top.yukonga.miuix.kmp.icon.symbol.Reset
 import top.yukonga.miuix.kmp.icon.symbol.Search
+import top.yukonga.miuix.kmp.icon.symbol.Share
 import top.yukonga.miuix.kmp.icon.symbol.Sleep
+import top.yukonga.miuix.kmp.icon.symbol.Stopwatch
 import top.yukonga.miuix.kmp.icon.symbol.Tune
 import top.yukonga.miuix.kmp.symbol.VariableSymbol
 import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
@@ -212,90 +226,110 @@ fun VlessSettingsScreen(
             }
         }
 
-        // Section 1: Kernel Engine
-        SettingsSectionLabel(title = "Kernel Engine")
-        LiquidGlassSurface(
-            shape = RoundedCornerShape(22.dp),
-            backdrop = backdrop,
-            blurRadius = 22.dp,
-            containerColor = colors.surfaceContainer,
-            glassAlpha = 0.78f,
-            batterySaverEnabled = batterySaverEnabled,
-            modifier = Modifier.fillMaxWidth(),
+        // Section 1: Kernel Engine (Stitch 3-segment horizontal capsule bar)
+        SettingsSectionLabel(title = "Root Engine")
+        val engineModes = remember {
+            listOf(
+                Triple(RootTransportMode.Bpf2Socks, "eBPF", "Cgroup socket hook · High throughput"),
+                Triple(RootTransportMode.Tproxy, "TProxy", "Zero-copy kernel intercept · Lowest battery"),
+                Triple(RootTransportMode.Tun2Socks, "TUN", "Virtual interface compatibility mode"),
+            )
+        }
+        val selectedEngineIdx = engineModes.indexOfFirst { it.first == state.transportMode }.coerceAtLeast(0)
+        val density = LocalDensity.current
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .m3StaggerEnter(0, batterySaverEnabled),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                RootEngineRow(
-                    symbol = MiuixIcons.Symbol.Power,
-                    badgeColor = colors.connectedEmerald,
-                    title = "TPROXY Redirect",
-                    subtitle = "Zero-copy kernel intercept · Lowest battery",
-                    selected = state.transportMode == RootTransportMode.Tproxy,
-                    onClick = {
-                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        scope.launch {
-                            try {
-                                when (val res = controller.switchRootMode(RootTransportMode.Tproxy)) {
-                                    is SwitchRunModeResult.RootUnavailable -> services.tipNotifier.show("Root (su) unavailable")
-                                    is SwitchRunModeResult.StopFailed -> services.tipNotifier.show(res.error.message ?: "Stop failed")
-                                    is SwitchRunModeResult.Success -> services.tipNotifier.show("Switched to Root TPROXY")
+            LiquidGlassSurface(
+                shape = RoundedCornerShape(18.dp),
+                backdrop = backdrop,
+                blurRadius = 22.dp,
+                containerColor = colors.surfaceContainer,
+                glassAlpha = 0.86f,
+                batterySaverEnabled = batterySaverEnabled,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                BoxWithConstraints(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(46.dp)
+                        .padding(4.dp),
+                ) {
+                    val segW = maxWidth / engineModes.size
+                    val segWPx = with(density) { segW.toPx() }
+                    val animIdx by animateFloatAsState(
+                        targetValue = selectedEngineIdx.toFloat(),
+                        animationSpec = spring(dampingRatio = 0.78f, stiffness = 420f),
+                        label = "root-engine-seg",
+                    )
+                    Box(
+                        modifier = Modifier
+                            .graphicsLayer { translationX = segWPx * animIdx }
+                            .width(segW)
+                            .fillMaxHeight()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(colors.onSurface),
+                    )
+                    Row(modifier = Modifier.fillMaxSize()) {
+                        engineModes.forEach { (mode, label, _) ->
+                            val selected = state.transportMode == mode
+                            Row(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxHeight()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .clickable {
+                                        if (state.transportMode == mode) return@clickable
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        scope.launch {
+                                            try {
+                                                when (val res = controller.switchRootMode(mode)) {
+                                                    is SwitchRunModeResult.RootUnavailable -> services.tipNotifier.show("Root (su) unavailable")
+                                                    is SwitchRunModeResult.StopFailed -> services.tipNotifier.show(res.error.message ?: "Stop failed")
+                                                    is SwitchRunModeResult.Success -> services.tipNotifier.show("Switched to Root $label")
+                                                }
+                                            } catch (e: kotlinx.coroutines.CancellationException) {
+                                                throw e
+                                            } catch (t: Throwable) {
+                                                services.tipNotifier.show(t.message ?: "Mode switch failed")
+                                            }
+                                        }
+                                    },
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center,
+                            ) {
+                                if (selected) {
+                                    Icon(
+                                        painter = rememberSymbolPainter(MiuixIcons.Symbol.Ok),
+                                        contentDescription = null,
+                                        tint = colors.background,
+                                        modifier = Modifier.size(13.dp),
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
                                 }
-                            } catch (e: kotlinx.coroutines.CancellationException) {
-                                throw e
-                            } catch (t: Throwable) {
-                                services.tipNotifier.show(t.message ?: "Mode switch failed")
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontSize = 12.5.sp,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    ),
+                                    color = if (selected) colors.background else colors.onSurfaceVariant,
+                                    maxLines = 1,
+                                )
                             }
                         }
-                    },
-                )
-                SettingsInsetDivider()
-                RootEngineRow(
-                    symbol = MiuixIcons.Symbol.ConnectionSpeed,
-                    badgeColor = colors.rootBlue,
-                    title = "BPF2SOCKS eBPF",
-                    subtitle = "Cgroup socket hook · High throughput",
-                    selected = state.transportMode == RootTransportMode.Bpf2Socks,
-                    onClick = {
-                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        scope.launch {
-                            try {
-                                when (val res = controller.switchRootMode(RootTransportMode.Bpf2Socks)) {
-                                    is SwitchRunModeResult.RootUnavailable -> services.tipNotifier.show("Root (su) unavailable")
-                                    is SwitchRunModeResult.StopFailed -> services.tipNotifier.show(res.error.message ?: "Stop failed")
-                                    is SwitchRunModeResult.Success -> services.tipNotifier.show("Switched to Root BPF2SOCKS")
-                                }
-                            } catch (e: kotlinx.coroutines.CancellationException) {
-                                throw e
-                            } catch (t: Throwable) {
-                                services.tipNotifier.show(t.message ?: "Mode switch failed")
-                            }
-                        }
-                    },
-                )
-                SettingsInsetDivider()
-                RootEngineRow(
-                    symbol = MiuixIcons.Symbol.Tune,
-                    badgeColor = colors.onSurfaceVariant,
-                    title = "TUN2SOCKS Fallback",
-                    subtitle = "Virtual interface compatibility mode",
-                    selected = state.transportMode == RootTransportMode.Tun2Socks,
-                    onClick = {
-                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        scope.launch {
-                            try {
-                                when (val res = controller.switchRootMode(RootTransportMode.Tun2Socks)) {
-                                    is SwitchRunModeResult.RootUnavailable -> services.tipNotifier.show("Root (su) unavailable")
-                                    is SwitchRunModeResult.StopFailed -> services.tipNotifier.show(res.error.message ?: "Stop failed")
-                                    is SwitchRunModeResult.Success -> services.tipNotifier.show("Switched to Root TUN2SOCKS")
-                                }
-                            } catch (e: kotlinx.coroutines.CancellationException) {
-                                throw e
-                            } catch (t: Throwable) {
-                                services.tipNotifier.show(t.message ?: "Mode switch failed")
-                            }
-                        }
-                    },
-                )
+                    }
+                }
             }
+            Text(
+                text = engineModes[selectedEngineIdx].third,
+                style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+                color = colors.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 8.dp),
+            )
         }
 
         // Section 2: Power & Throughput
@@ -1079,7 +1113,7 @@ fun VlessSettingsScreen(
             modifier = Modifier.fillMaxWidth(),
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
-                DiagnosticNavRow(MiuixIcons.Symbol.Tune, colors.connectedEmerald, "Export Backup (JSON)") {
+                DiagnosticNavRow(MiuixIcons.Symbol.ConvertFile, colors.connectedEmerald, "Export Backup (JSON)") {
                     if (!backupRestoreBusy) {
                         val current = appState
                         backupRestoreBusy = true
@@ -1099,7 +1133,7 @@ fun VlessSettingsScreen(
                     }
                 }
                 SettingsInsetDivider()
-                DiagnosticNavRow(MiuixIcons.Symbol.Refresh, colors.rootBlue, "Restore Backup (JSON)") {
+                DiagnosticNavRow(MiuixIcons.Symbol.Replace, colors.rootBlue, "Restore Backup (JSON)") {
                     if (!backupRestoreBusy) {
                         backupRestoreBusy = true
                         scope.launch {
@@ -1129,18 +1163,20 @@ fun VlessSettingsScreen(
             containerColor = colors.surfaceContainer,
             glassAlpha = 0.78f,
             batterySaverEnabled = batterySaverEnabled,
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .m3StaggerEnter(5, batterySaverEnabled),
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
-                DiagnosticNavRow(MiuixIcons.Symbol.Activity, colors.rootBlue, "Core & Engine Logs") {
+                DiagnosticNavRow(MiuixIcons.Symbol.Stopwatch, colors.rootBlue, "Core & Engine Logs") {
                     navigator.push(Route.CoreLogs)
                 }
                 SettingsInsetDivider()
-                DiagnosticNavRow(MiuixIcons.Symbol.GlobalVpn, colors.connectedEmerald, "Subscriptions & Groups") {
+                DiagnosticNavRow(MiuixIcons.Symbol.Share, colors.connectedEmerald, "Subscriptions & Groups") {
                     navigator.push(Route.SubscriptionGroupList)
                 }
                 SettingsInsetDivider()
-                DiagnosticNavRow(MiuixIcons.Symbol.Tune, colors.latencyAmber, "GeoIP & Rule Resources") {
+                DiagnosticNavRow(MiuixIcons.Symbol.GlobalVpn, colors.latencyAmber, "GeoIP & Rule Resources") {
                     navigator.push(Route.ResourceManagement)
                 }
                 SettingsInsetDivider()

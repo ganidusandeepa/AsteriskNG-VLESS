@@ -871,6 +871,7 @@ fun VlessHomeScreen(
                 cm?.setPrimaryClip(ClipData.newPlainText("VPN Exit IP", ip))
                 scope.launch { services.tipNotifier.show("Copied exit IP") }
             },
+            modifier = Modifier.m3StaggerEnter(1, batterySaverEnabled),
         )
 
         // Monthly Data Usage Card (physical WAN RX + TX; sampled only while visible)
@@ -926,6 +927,7 @@ fun VlessHomeScreen(
                     services.tipNotifier.show("Reset monthly data usage")
                 }
             },
+            modifier = Modifier.m3StaggerEnter(2, batterySaverEnabled),
         )
 
         // Non-Root / Local Proxy Share Card (LAN/Hotspot IP:Port + credentials)
@@ -957,6 +959,7 @@ fun VlessHomeScreen(
                     cm?.setPrimaryClip(ClipData.newPlainText(label, value))
                     scope.launch { services.tipNotifier.show("Copied $label") }
                 },
+                modifier = Modifier.m3StaggerEnter(3, batterySaverEnabled),
             )
         }
 
