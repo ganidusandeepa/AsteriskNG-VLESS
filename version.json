@@ -1,0 +1,9 @@
+{
+  "versionName": "1.5.9-vless",
+  "versionCode": 15,
+  "apkUrl": "https://raw.githubusercontent.com/ganidusandeepa/AsteriskNG-VLESS/apk/AsteriskNG-arm64-v8a-release.apk",
+  "sha256": "53a9f5ed99f5c3a8ee4884e013987326aa972b3580665e5318c102054a5ace5b",
+  "sizeBytes": 26497564,
+  "publishedAt": "2027-01-01T13:06:00Z",
+  "changelog": "- Ported upstream asteriskd v2.5.11 (Light + Deep Doze, schema v9) & bpf2socks v1.2.11 (idle/spin fixes)\n- Kept IPv6 proxy servers reachable with IPv6 disabled\n- Added Use System Hosts (/etc/hosts), Allow Apps to Bypass VPN, and Real Connection Test Timeout\n- Added in-built Material 3 Expressive updater (SHA-256 verified, optional Silent Root Install)\n- Added M3 Expressive launch landing screen, MaterialExpressiveTheme, MotionScheme.expressive()\n- Added SplitButtonLayout, connected ToggleButton groups, HorizontalFloatingToolbar, CircularWavyProgressIndicator, LinearWavyProgressIndicator, ContainedLoadingIndicator, and MaterialShapes badges"
+}
